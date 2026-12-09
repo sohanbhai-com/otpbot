@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: telegram-store-bot
+    runtime: docker
+    plan: starter            # Persistent Disk এর জন্য পেইড প্ল্যান লাগে
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /index.php
+    autoDeploy: true
+    envVars:
+      - key: DATA_ROOT
+        value: /var/data
+    disk:
+      name: bot-data
+      mountPath: /var/data
+      sizeGB: 1
