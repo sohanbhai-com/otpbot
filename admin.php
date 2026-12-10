@@ -1,23 +1,21 @@
 <?php
 // admin.php
-session_start();
 error_reporting(0);
 require_once __DIR__ . '/store.php';
-if (!file_exists(LOCK_FILE)) die("System not installed.");
+if (!is_installed()) die("System not installed.");
 
 // AUTHENTICATION
 if (isset($_POST['login'])) {
     $admin = db_find('admins', 'username', $_POST['username']);
     if ($admin && password_verify($_POST['password'], $admin['password'])) {
-        session_regenerate_id(true);
-        $_SESSION['admin'] = $admin['id'];
+        admin_login($admin['id']);
         header("Location: admin.php"); exit;
     } else { $error = "Invalid credentials"; }
 }
-if (isset($_GET['logout'])) { session_destroy(); header("Location: admin.php"); exit; }
+if (isset($_GET['logout'])) { admin_logout(); header("Location: admin.php"); exit; }
 
 // LOGIN SCREEN
-if (!isset($_SESSION['admin'])) {
+if (!admin_id()) {
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -73,18 +71,10 @@ if (isset($_POST['action'])) {
         }
         
         if ($_POST['action'] == 'add_product') {
-            if (!is_dir('uploads')) mkdir('uploads', 0777, true);
-            $img = ''; $file = '';
-            
-            if(isset($_FILES['image']) && $_FILES['image']['error'] == 0) { 
-                $img = 'uploads/' . time() . '_img_' . preg_replace("/[^a-zA-Z0-9.]/", "", basename($_FILES['image']['name'])); 
-                move_uploaded_file($_FILES['image']['tmp_name'], $img); 
-            }
-            if(isset($_FILES['file']) && $_FILES['file']['error'] == 0) { 
-                $file = 'uploads/' . time() . '_file_' . preg_replace("/[^a-zA-Z0-9.]/", "", basename($_FILES['file']['name'])); 
-                move_uploaded_file($_FILES['file']['tmp_name'], $file); 
-            }
-            
+            $img = trim($_POST['image_url'] ?? ''); $file = trim($_POST['file_url'] ?? '');
+            if (!preg_match('#^https?://#i', $file)) { echo "Error: Deliverable File URL ঠিক নয় (https:// দিয়ে শুরু হতে হবে)"; exit; }
+            if ($img !== '' && !preg_match('#^https?://#i', $img)) { echo "Error: Image URL ঠিক নয় (https:// দিয়ে শুরু হতে হবে)"; exit; }
+
             db_insert('products', [
                 'category_id' => (int)$_POST['category_id'], 'name' => $_POST['name'], 'description' => $_POST['description'],
                 'price' => round((float)$_POST['price'], 2), 'coin_price' => (int)$_POST['coin_price'],
@@ -94,26 +84,15 @@ if (isset($_POST['action'])) {
         }
 
         if ($_POST['action'] == 'edit_product_full') {
-            if (!is_dir('uploads')) mkdir('uploads', 0777, true);
-            
             $id = $_POST['id'];
             $p = db_find('products', 'id', $id);
             if (!$p) { echo "Error: Product not found"; exit; }
-            
-            $img = $p['image_path']; 
-            $file = $p['file_path'];
-            
-            if(isset($_FILES['image']) && $_FILES['image']['error'] == 0) { 
-                if($img && file_exists($img)) unlink($img);
-                $img = 'uploads/' . time() . '_img_' . preg_replace("/[^a-zA-Z0-9.]/", "", basename($_FILES['image']['name'])); 
-                move_uploaded_file($_FILES['image']['tmp_name'], $img); 
-            }
-            if(isset($_FILES['file']) && $_FILES['file']['error'] == 0) { 
-                if($file && file_exists($file)) unlink($file);
-                $file = 'uploads/' . time() . '_file_' . preg_replace("/[^a-zA-Z0-9.]/", "", basename($_FILES['file']['name'])); 
-                move_uploaded_file($_FILES['file']['tmp_name'], $file); 
-            }
-            
+
+            $img = trim($_POST['image_url'] ?? '') ?: $p['image_path'];
+            $file = trim($_POST['file_url'] ?? '') ?: $p['file_path'];
+            if ($file !== '' && !preg_match('#^https?://#i', $file)) { echo "Error: File URL ঠিক নয় (https:// দিয়ে শুরু হতে হবে)"; exit; }
+            if ($img !== '' && !preg_match('#^https?://#i', $img)) { echo "Error: Image URL ঠিক নয় (https:// দিয়ে শুরু হতে হবে)"; exit; }
+
             db_update('products', function($r) use ($id) { return (string)$r['id'] === (string)$id; }, [
                 'category_id' => (int)$_POST['category_id'], 'name' => $_POST['name'], 'description' => $_POST['description'],
                 'price' => round((float)$_POST['price'], 2), 'coin_price' => (int)$_POST['coin_price'],
@@ -125,13 +104,17 @@ if (isset($_POST['action'])) {
         if ($_POST['action'] == 'del_product') {
             $p = db_find('products', 'id', $_POST['id']);
             if($p) {
-                if($p['image_path'] && file_exists($p['image_path'])) unlink($p['image_path']);
-                if($p['file_path'] && file_exists($p['file_path'])) unlink($p['file_path']);
                 db_delete('products', function($r) { return (string)$r['id'] === (string)$_POST['id']; });
             }
             echo "OK"; exit;
         }
         
+        if ($_POST['action'] == 'order_decide') {
+            list($ok, $state) = order_decide((string)$_POST['trx_id'], $_POST['decision'] === 'approve');
+            echo $ok ? "OK" : "এই অর্ডার আর review অবস্থায় নেই (বর্তমান: $state)";
+            exit;
+        }
+
         if ($_POST['action'] == 'save_settings') {
             foreach($_POST['settings'] as $k => $v) {
                 setting_set($k, $v);
@@ -227,7 +210,7 @@ $page = $_GET['p'] ?? 'dash';
         <?php if($page == 'dash'): 
             $t_users = count(db_all('users'));
             $t_orders = count(db_all('orders'));
-            $t_rev = array_sum(array_map(function($o) { return (float)$o['amount']; }, db_where('orders', function($o) { return $o['status'] === 'completed' && $o['method'] === 'nagorikpay'; })));
+            $t_rev = array_sum(array_map(function($o) { return (float)$o['amount']; }, db_where('orders', function($o) { return $o['status'] === 'completed' && in_array($o['method'], ['nagorikpay', 'emonpay']); })));
         ?>
         <div class="row g-4">
             <div class="col-12 col-md-4">
@@ -333,12 +316,12 @@ $page = $_GET['p'] ?? 'dash';
                 
                 <div class="row g-3 mb-4">
                     <div class="col-12 col-md-6">
-                        <label class="form-label text-muted small fw-bold"><i class="bi bi-image me-1"></i> Display Image (Optional)</label>
-                        <input type="file" name="image" class="form-control bg-light border" accept="image/*">
+                        <label class="form-label text-muted small fw-bold"><i class="bi bi-image me-1"></i> Display Image URL (Optional)</label>
+                        <input type="url" name="image_url" class="form-control bg-light border" placeholder="https://.../image.jpg">
                     </div>
                     <div class="col-12 col-md-6">
-                        <label class="form-label text-muted small fw-bold"><i class="bi bi-file-earmark-zip me-1"></i> Deliverable File (Required)</label>
-                        <input type="file" name="file" class="form-control bg-light border" required>
+                        <label class="form-label text-muted small fw-bold"><i class="bi bi-file-earmark-zip me-1"></i> Deliverable File Direct URL (Required)</label>
+                        <input type="url" name="file_url" class="form-control bg-light border" placeholder="https://.../file.zip" required>
                     </div>
                 </div>
                 
@@ -408,12 +391,12 @@ $page = $_GET['p'] ?? 'dash';
                             </div>
                             <div class="row g-3 mb-3">
                                 <div class="col-12 col-md-6">
-                                    <label class="form-label text-muted small fw-bold"><i class="bi bi-image me-1"></i> Replace Image (Leave empty to keep current)</label>
-                                    <input type="file" name="image" class="form-control bg-light border" accept="image/*">
+                                    <label class="form-label text-muted small fw-bold"><i class="bi bi-image me-1"></i> New Image URL (Leave empty to keep current)</label>
+                                    <input type="url" name="image_url" class="form-control bg-light border" placeholder="https://...">
                                 </div>
                                 <div class="col-12 col-md-6">
-                                    <label class="form-label text-muted small fw-bold"><i class="bi bi-file-earmark-zip me-1"></i> Replace File (Leave empty to keep current)</label>
-                                    <input type="file" name="file" class="form-control bg-light border">
+                                    <label class="form-label text-muted small fw-bold"><i class="bi bi-file-earmark-zip me-1"></i> New File URL (Leave empty to keep current)</label>
+                                    <input type="url" name="file_url" class="form-control bg-light border" placeholder="https://...">
                                 </div>
                             </div>
                             <div class="progress mb-2 d-none bg-light border" id="progressContainer_editProdForm" style="height: 30px; border-radius: 8px;">
@@ -432,7 +415,7 @@ $page = $_GET['p'] ?? 'dash';
         <?php elseif($page == 'users'): ?>
         <div class="table-responsive border">
             <table class="table align-middle text-nowrap">
-                <thead><tr><th>Transaction ID</th><th>User</th><th>Amount</th><th>Method</th><th>Status</th></tr></thead>
+                <thead><tr><th>Transaction ID</th><th>User</th><th>Amount</th><th>Method</th><th>User TrxID</th><th>Status</th><th>Action</th></tr></thead>
                 <tbody>
                 <?php 
                 $ords = array_slice(array_reverse(db_all('orders')), 0, 50);
@@ -457,11 +440,24 @@ $page = $_GET['p'] ?? 'dash';
                     </td>
                     <td class="fw-bold text-dark">৳<?= $o['amount'] ?></td>
                     <td><span class="badge bg-light text-dark border"><?= strtoupper($o['method']) ?></span></td>
+                    <td class="font-monospace small"><?= htmlspecialchars($o['user_trx'] ?? '-') ?></td>
                     <td>
                         <?php if($o['status'] == 'completed'): ?>
                             <span class="badge bg-success bg-opacity-10 text-success border border-success"><i class="bi bi-check-circle me-1"></i>COMPLETED</span>
+                        <?php elseif($o['status'] == 'review'): ?>
+                            <span class="badge bg-info bg-opacity-10 text-info border border-info"><i class="bi bi-search me-1"></i>REVIEW</span>
+                        <?php elseif($o['status'] == 'rejected'): ?>
+                            <span class="badge bg-danger bg-opacity-10 text-danger border border-danger"><i class="bi bi-x-circle me-1"></i>REJECTED</span>
+                        <?php elseif($o['status'] == 'awaiting_trx'): ?>
+                            <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary"><i class="bi bi-hourglass-split me-1"></i>AWAITING TRXID</span>
                         <?php else: ?>
                             <span class="badge bg-warning bg-opacity-10 text-warning border border-warning"><i class="bi bi-clock-history me-1"></i>PENDING</span>
+                        <?php endif; ?>
+                    </td>
+                    <td>
+                        <?php if($o['status'] == 'review'): ?>
+                            <button class="btn btn-sm btn-success me-1" onclick="decideOrder('<?= htmlspecialchars($o['trx_id'], ENT_QUOTES) ?>','approve')">Approve</button>
+                            <button class="btn btn-sm btn-outline-danger" onclick="decideOrder('<?= htmlspecialchars($o['trx_id'], ENT_QUOTES) ?>','reject')">Reject</button>
                         <?php endif; ?>
                     </td>
                 </tr>
@@ -510,6 +506,24 @@ $page = $_GET['p'] ?? 'dash';
 
                 <div class="col-12">
                     <div class="card p-4 border">
+                        <h6 class="text-success fw-bold text-uppercase mb-4"><i class="bi bi-link-45deg me-2"></i> Emonpay Links (Amount → Payment Link)</h6>
+                        <div class="row g-3">
+                            <div class="col-12 col-xl-8">
+                                <label class="form-label text-muted small fw-bold">প্রতি লাইনে একটি: <code>দাম|লিংক</code> (প্রোডাক্টের দামের সাথে হুবহু মিললে ওই লিংক দিয়ে পেমেন্ট হবে)</label>
+                                <textarea name="settings[emonpay_links]" rows="5" class="form-control bg-light border font-monospace small" placeholder="99|https://pay.emonpay.xyz/api/execute/xxxxxxxx&#10;10|https://pay.emonpay.xyz/api/execute/yyyyyyyy"><?= htmlspecialchars(get_set('emonpay_links')) ?></textarea>
+                                <div class="form-text">যে দামের লিংক এখানে নেই, সেই প্রোডাক্টে আগের মতো NagorikPay চলবে।</div>
+                            </div>
+                            <div class="col-12 col-xl-4">
+                                <label class="form-label text-muted small fw-bold">Admin Telegram ID (অ্যাপ্রুভ নোটিফিকেশনের জন্য)</label>
+                                <input type="text" name="settings[admin_tg_id]" class="form-control bg-light border" value="<?= htmlspecialchars(get_set('admin_tg_id')) ?>" placeholder="যেমন 123456789">
+                                <div class="form-text">বটে <code>/myid</code> লিখলে আপনার ID পাবেন।</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-12">
+                    <div class="card p-4 border">
                         <h6 class="text-info fw-bold text-uppercase mb-4"><i class="bi bi-cpu me-2"></i> Artificial Intelligence Engine</h6>
                         <div class="row g-3">
                             <div class="col-12 col-md-4">
@@ -519,9 +533,13 @@ $page = $_GET['p'] ?? 'dash';
                                     <option value="0" <?= get_set('ai_enabled')=='0'?'selected':'' ?>>Offline (Disabled)</option>
                                 </select>
                             </div>
-                            <div class="col-12 col-md-8">
-                                <label class="form-label text-muted small fw-bold">OpenRouter API Key</label>
-                                <input type="password" name="settings[openrouter_key]" class="form-control bg-light border" value="<?= htmlspecialchars(get_set('openrouter_key')) ?>">
+                            <div class="col-12 col-md-4">
+                                <label class="form-label text-muted small fw-bold">Gemini API Key <span class="fw-normal">(অথবা Vercel env: GEMINI_API_KEY)</span></label>
+                                <input type="password" name="settings[gemini_key]" class="form-control bg-light border" value="<?= htmlspecialchars(get_set('gemini_key')) ?>" placeholder="env থাকলে এটা খালি রাখুন">
+                            </div>
+                            <div class="col-12 col-md-4">
+                                <label class="form-label text-muted small fw-bold">Gemini Model</label>
+                                <input type="text" name="settings[ai_model]" class="form-control bg-light border" value="<?= htmlspecialchars(get_set('ai_model') ?: 'gemini-flash-latest') ?>">
                             </div>
                         </div>
                         <div class="mt-3">
@@ -542,6 +560,12 @@ $page = $_GET['p'] ?? 'dash';
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 <script>
+function decideOrder(trx, decision) {
+    if (!confirm(decision === 'approve' ? 'পেমেন্ট ঠিক আছে? Approve করলে ইউজার ফাইল পেয়ে যাবে।' : 'এই অর্ডার Reject করবেন?')) return;
+    const fd = new FormData();
+    fd.append('action', 'order_decide'); fd.append('trx_id', trx); fd.append('decision', decision);
+    fetch('admin.php', {method:'POST', body:fd}).then(r=>r.text()).then(r=>{ if(r.trim()==='OK') location.reload(); else alert(r); });
+}
 function toggleSidebar() {
     document.getElementById('sidebar').classList.toggle('active');
     document.getElementById('sidebarOverlay').classList.toggle('active');

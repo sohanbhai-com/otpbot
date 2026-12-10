@@ -2,7 +2,7 @@
 // index.php
 error_reporting(0);
 require_once __DIR__ . '/store.php';
-if (!file_exists(LOCK_FILE)) die("System not installed.");
+if (!is_installed()) die("System not installed.");
 
 function get_setting($key) {
     return setting_get($key);
@@ -125,7 +125,7 @@ if (isset($_GET['ng_webhook'])) {
         
         if($order) {
             $product = db_find('products', 'id', $order['product_id']);
-            $file_url = rtrim(get_setting('bot_url'), '/') . '/' . $product['file_path'];
+            $file_url = asset_url($product['file_path']);
             
             $msg = "✅ <b>সম্মানিত গ্রাহক, আপনার পেমেন্টটি সফলভাবে গ্রহণ করা হয়েছে!</b>\n\n🛍 <b>প্রোডাক্টের নাম:</b> {$product['name']}\n\n<i>আপনার ফাইলটি নিচে প্রদান করা হলো। আমাদের সেবা গ্রহণ করার জন্য আপনাকে অসংখ্য ধন্যবাদ।</i>";
             tg('sendMessage', ['chat_id' => $order['user_id'], 'text' => $msg, 'parse_mode' => 'HTML']);
@@ -188,6 +188,11 @@ $reply_keyboard = ['keyboard' => [
     [['text' => '🎧 সাপোর্ট চ্যাট']]
 ], 'resize_keyboard' => true, 'persistent' => true];
 
+if ($text == '/myid') {
+    tg('sendMessage', ['chat_id' => $chat_id, 'text' => "আপনার Telegram ID: <code>{$from['id']}</code>", 'parse_mode' => 'HTML']);
+    exit;
+}
+
 if ($text == '/start' || $text == '/menu') {
     $welcome = "আসসালামু আলাইকুম, <b>$first_name</b>।\n<b>@$bot_username</b>-এ আপনাকে স্বাগতম।\n\nআমাদের স্টোর থেকে আপনার প্রয়োজনীয় ডিজিটাল প্রোডাক্টগুলো খুব সহজেই ক্রয় করতে পারবেন। পেমেন্ট সম্পন্ন হওয়ার সাথে সাথেই অটোমেটিক ডেলিভারি সিস্টেমের মাধ্যমে আপনার প্রোডাক্টটি পেয়ে যাবেন।\n\nঅনুগ্রহ করে নিচের মেনু থেকে আপনার প্রয়োজনীয় অপশনটি নির্বাচন করুন অথবা সরাসরি কোনো প্রশ্ন থাকলে মেসেজ করুন:";
     tg('sendMessage', ['chat_id' => $chat_id, 'text' => $welcome, 'parse_mode' => 'HTML', 'reply_markup' => $reply_keyboard]);
@@ -217,7 +222,8 @@ if ($text == '📦 আমার অর্ডারসমূহ') {
         foreach($orders as $o) {
             $o_prod = db_find('products', 'id', $o['product_id']);
             $p_name = $o_prod ? $o_prod['name'] : 'Unknown Product';
-            $status = $o['status'] == 'completed' ? '✅ সম্পন্ন হয়েছে' : '⏳ পেন্ডিং অবস্থায় আছে';
+            $status_map = ['completed' => '✅ সম্পন্ন হয়েছে', 'review' => '🔎 যাচাই চলছে', 'rejected' => '❌ বাতিল', 'awaiting_trx' => '✍️ TrxID এর অপেক্ষায়'];
+            $status = $status_map[$o['status']] ?? '⏳ পেন্ডিং অবস্থায় আছে';
             $msg .= "🔹 <b>{$p_name}</b>\nপেমেন্ট মেথড: " . strtoupper($o['method']) . " | স্ট্যাটাস: $status\n\n";
         }
     }
@@ -265,7 +271,7 @@ if ($callback) {
         
         tg('deleteMessage', ['chat_id' => $chat_id, 'message_id' => $message_id]);
         if ($p['image_path']) {
-            tg('sendPhoto', ['chat_id' => $chat_id, 'photo' => rtrim(get_setting('bot_url'), '/') . '/' . $p['image_path'], 'caption' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
+            tg('sendPhoto', ['chat_id' => $chat_id, 'photo' => asset_url($p['image_path']), 'caption' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
         } else {
             tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
         }
@@ -278,6 +284,20 @@ if ($callback) {
         $pid = explode('_', $callback)[1];
         $p = db_find('products', 'id', $pid);
         if (!$p) exit;
+
+        // ---- Emonpay: দামের সাথে মিলে যাওয়া লিংক (Settings → Emonpay Links) ----
+        $emon_url = emon_link_for($p['price']);
+        if ($emon_url) {
+            $trx_id = uniqid('EMN_');
+            db_insert('orders', ['trx_id' => $trx_id, 'user_id' => (string)$chat_id, 'product_id' => (int)$pid, 'amount' => $p['price'], 'method' => 'emonpay', 'status' => 'pending', 'created_at' => date('Y-m-d H:i:s')]);
+            $msg = "🧾 <b>পেমেন্ট ইনভয়েস তৈরি হয়েছে</b>\n\n<b>প্রোডাক্ট:</b> " . htmlspecialchars($p['name']) . "\n<b>অ্যামাউন্ট:</b> ৳{$p['price']}\n\n১) নিচের <b>Pay Now</b> বাটনে ক্লিক করে ঠিক <b>৳{$p['price']}</b> পেমেন্ট করুন।\n২) পেমেন্ট শেষে <b>“আমি পেমেন্ট করেছি”</b> বাটনে চাপ দিয়ে আপনার <b>TrxID</b> পাঠান।\n৩) অ্যাডমিন যাচাই করলেই ফাইল পেয়ে যাবেন।";
+            $kb = ['inline_keyboard' => [
+                [['text' => '🔗 পেমেন্ট করুন (Pay Now)', 'url' => $emon_url]],
+                [['text' => '✅ আমি পেমেন্ট করেছি', 'callback_data' => 'paid_' . $trx_id]]
+            ]];
+            tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
+            exit;
+        }
         
         $wait_msg = tg('sendMessage', ['chat_id' => $chat_id, 'text' => "⏳ <i>আপনার পেমেন্ট ইনভয়েস তৈরি করা হচ্ছে, অনুগ্রহ করে সাময়িক সময় অপেক্ষা করুন...</i>", 'parse_mode' => 'HTML']);
         $wait_id = $wait_msg['result']['message_id'] ?? null;
@@ -344,7 +364,7 @@ if ($callback) {
 
         if ($order && $order['status'] == 'completed') {
             $product = db_find('products', 'id', $order['product_id']);
-            $file_url = rtrim(get_setting('bot_url'), '/') . '/' . $product['file_path'];
+            $file_url = asset_url($product['file_path']);
 
             $msg = "✅ <b>সম্মানিত গ্রাহক, আপনার পেমেন্টটি সফলভাবে রিসিভ হয়েছে!</b>\n\n🛍 <b>প্রোডাক্ট:</b> {$product['name']}";
             
@@ -360,6 +380,35 @@ if ($callback) {
         }
     }
     
+    // ---- ইউজার "আমি পেমেন্ট করেছি" চাপল → TrxID চাইব ----
+    elseif (strpos($callback, 'paid_') === 0) {
+        $trx = substr($callback, 5);
+        $o = db_find('orders', 'trx_id', $trx);
+        if (!$o || (string)$o['user_id'] !== (string)$chat_id || $o['method'] !== 'emonpay') exit;
+        if (in_array($o['status'], ['review', 'completed', 'rejected'])) {
+            tg('answerCallbackQuery', ['callback_query_id' => $update['callback_query']['id'], 'text' => "এই অর্ডারের TrxID আগেই জমা দেওয়া হয়েছে।", 'show_alert' => true]);
+            exit;
+        }
+        // একসাথে একটাই অর্ডার TrxID এর অপেক্ষায় থাকবে
+        db_update('orders', function($r) use ($chat_id) { return (string)$r['user_id'] === (string)$chat_id && $r['status'] === 'awaiting_trx'; }, ['status' => 'pending']);
+        db_update('orders', function($r) use ($trx) { return $r['trx_id'] === $trx; }, ['status' => 'awaiting_trx', 'awaiting_at' => time()]);
+        tg('sendMessage', ['chat_id' => $chat_id, 'parse_mode' => 'HTML', 'text' => "✍️ পেমেন্টের পর bKash/Nagad থেকে পাওয়া <b>Transaction ID (TrxID)</b> এখন এই চ্যাটে লিখে পাঠান।\n\nউদাহরণ: <code>BK12AB34CD</code>"]);
+    }
+
+    // ---- অ্যাডমিন টেলিগ্রাম থেকেই Approve / Reject ----
+    elseif (strpos($callback, 'apv_') === 0 || strpos($callback, 'rej_') === 0) {
+        $admin_tg = trim((string)get_setting('admin_tg_id'));
+        if ($admin_tg === '' || (string)$from['id'] !== $admin_tg) {
+            tg('answerCallbackQuery', ['callback_query_id' => $update['callback_query']['id'], 'text' => "আপনি অ্যাডমিন নন।", 'show_alert' => true]);
+            exit;
+        }
+        $approve = strpos($callback, 'apv_') === 0;
+        list($ok, $state) = order_decide(substr($callback, 4), $approve);
+        $note = $ok ? ($approve ? "✅ অ্যাপ্রুভ করা হয়েছে — ফাইল পাঠানো হয়েছে।" : "❌ রিজেক্ট করা হয়েছে।") : "⚠️ এই অর্ডার আর review অবস্থায় নেই (বর্তমান: $state)।";
+        tg('editMessageReplyMarkup', ['chat_id' => $chat_id, 'message_id' => $message_id, 'reply_markup' => ['inline_keyboard' => []]]);
+        tg('sendMessage', ['chat_id' => $chat_id, 'text' => $note]);
+    }
+
     elseif (strpos($callback, 'buyc_') === 0) {
         $pid = explode('_', $callback)[1];
         $p = db_find('products', 'id', $pid);
@@ -378,12 +427,58 @@ if ($callback) {
                 
             $msg = "✅ <b>কয়েন পেমেন্ট সফলভাবে সম্পন্ন হয়েছে!</b>\n\n🛍 <b>প্রোডাক্ট:</b> {$p['name']}";
             tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML']);
-            tg('sendDocument', ['chat_id' => $chat_id, 'document' => rtrim(get_setting('bot_url'), '/') . '/' . $p['file_path']]);
+            tg('sendDocument', ['chat_id' => $chat_id, 'document' => asset_url($p['file_path'])]);
         } else {
             tg('answerCallbackQuery', ['callback_query_id' => $update['callback_query']['id'], 'text' => "❌ দুঃখিত, আপনার ওয়ালেটে পর্যাপ্ত কয়েন নেই।", 'show_alert' => true]);
         }
     }
     exit;
+}
+
+// ==========================================
+// 4.5 USER TrxID SUBMIT (Emonpay)
+// ==========================================
+if ($text !== '' && preg_match('/^(?=.*\d)[A-Za-z0-9]{6,32}$/', trim($text))) {
+    $awaiting = db_where('orders', function($o) use ($chat_id) {
+        return (string)$o['user_id'] === (string)$chat_id && $o['status'] === 'awaiting_trx' && (time() - (int)($o['awaiting_at'] ?? 0)) < 10800;
+    });
+    if ($awaiting) {
+        $ord = end($awaiting);
+        $user_trx = strtoupper(trim($text));
+
+        $dup = db_where('orders', function($x) use ($user_trx) {
+            return isset($x['user_trx']) && strtoupper($x['user_trx']) === $user_trx && in_array($x['status'], ['review', 'completed']);
+        });
+        if ($dup) {
+            tg('sendMessage', ['chat_id' => $chat_id, 'text' => "❌ এই TrxID আগেই ব্যবহার/জমা করা হয়েছে। সঠিক TrxID পাঠান।"]);
+            exit;
+        }
+
+        $moved = false;
+        db_mutate('orders', function (&$d) use ($ord, $user_trx, &$moved) {
+            foreach ($d['rows'] as &$r) {
+                if ($r['trx_id'] === $ord['trx_id'] && $r['status'] === 'awaiting_trx') {
+                    $r['status'] = 'review'; $r['user_trx'] = $user_trx; $r['submitted_at'] = date('Y-m-d H:i:s');
+                    $moved = true; break;
+                }
+            }
+        });
+        if ($moved) {
+            tg('sendMessage', ['chat_id' => $chat_id, 'parse_mode' => 'HTML', 'text' => "✅ আপনার TrxID <code>$user_trx</code> জমা নেওয়া হয়েছে।\nঅ্যাডমিন যাচাই করলেই ফাইল পেয়ে যাবেন।"]);
+
+            $admin_tg = trim((string)get_setting('admin_tg_id'));
+            if ($admin_tg !== '') {
+                $prod = db_find('products', 'id', $ord['product_id']);
+                $uname = $from['username'] ?? '';
+                $amsg = "🔔 <b>নতুন পেমেন্ট যাচাইয়ের অনুরোধ</b>\n\n👤 <b>ইউজার:</b> " . htmlspecialchars($from['first_name'] ?? 'User') . ($uname ? " (@$uname)" : '') . "\n🆔 <code>$chat_id</code>\n🛍 <b>প্রোডাক্ট:</b> " . htmlspecialchars($prod['name'] ?? '-') . "\n💰 <b>অ্যামাউন্ট:</b> ৳{$ord['amount']}\n🔖 <b>TrxID:</b> <code>$user_trx</code>\n\n<i>Emonpay/bKash/Nagad এ অ্যামাউন্ট ও TrxID মিলিয়ে নিন।</i>";
+                tg('sendMessage', ['chat_id' => $admin_tg, 'text' => $amsg, 'parse_mode' => 'HTML', 'reply_markup' => ['inline_keyboard' => [[
+                    ['text' => '✅ Approve', 'callback_data' => 'apv_' . $ord['trx_id']],
+                    ['text' => '❌ Reject', 'callback_data' => 'rej_' . $ord['trx_id']]
+                ]]]]);
+            }
+        }
+        exit;
+    }
 }
 
 // ==========================================
@@ -400,8 +495,9 @@ if ($text && strpos($text, '/') !== 0 && !in_array($text, $menu_commands) && get
         $db_products .= "ID: {$p['id']} | Product: {$p['name']} | Price: ৳{$p['price']}\n";
     }
     
-    $api_key = get_setting('openrouter_key');
-    $model = get_setting('ai_model');
+    $api_key = env('GEMINI_API_KEY') ?: get_setting('gemini_key');
+    $model = trim((string)get_setting('ai_model'));
+    if ($model === '' || strpos($model, '/') !== false) $model = 'gemini-flash-latest'; // পুরনো OpenRouter নাম থাকলে ডিফল্ট
     
     $enhanced_prompt = "You are Yesmin (ইয়াসমিন), a real human girl working as a professional customer support representative for @$bot_username. 
 STRICT RULES:
@@ -416,22 +512,26 @@ $db_products
 7. CRITICAL ACTION: If the user agrees to buy a specific product, or explicitly asks to buy a product from the list, you MUST include this exact tag anywhere in your reply: [BUY_ID_X] (replace X with the exact ID number from the product list). Example: 'ji bhaiya, ami link dicchi, ekhnei order korte parben [BUY_ID_5]'";
     
     $req = [
-        'model' => $model,
-        'messages' => [
-            ['role' => 'system', 'content' => $enhanced_prompt],
-            ['role' => 'user', 'content' => $text]
-        ]
+        'systemInstruction' => ['parts' => [['text' => $enhanced_prompt]]],
+        'contents' => [['role' => 'user', 'parts' => [['text' => $text]]]],
+        'generationConfig' => ['temperature' => 0.9, 'maxOutputTokens' => 1024]
     ];
-    
-    $ch = curl_init("https://openrouter.ai/api/v1/chat/completions");
+
+    $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/" . rawurlencode($model) . ":generateContent");
     curl_setopt($ch, CURLOPT_POST, 1);
     curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($req));
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer $api_key", "Content-Type: application/json"]);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-goog-api-key: $api_key", "Content-Type: application/json"]);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-    $res = json_decode(curl_exec($ch), true);
-    
-    $reply = $res['choices'][0]['message']['content'] ?? "bhaiya ektu pore sms den, net ektu prb korche amr ekhne";
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 8);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 9);
+    $res = json_decode((string)curl_exec($ch), true);
+    curl_close($ch);
+
+    $reply = '';
+    foreach (($res['candidates'][0]['content']['parts'] ?? []) as $part) {
+        if (empty($part['thought'])) $reply .= $part['text'] ?? '';
+    }
+    $reply = trim($reply) !== '' ? $reply : "bhaiya ektu pore sms den, net ektu prb korche amr ekhne";
     $reply = str_replace(['**', '*'], '', $reply);
     
     // Command parser for auto product buy option
@@ -452,7 +552,7 @@ $db_products
                 [['text' => '🪙 কয়েন দিয়ে ক্রয় করুন', 'callback_data' => 'buyc_'.$p['id']]]
             ]];
             if ($p['image_path']) {
-                tg('sendPhoto', ['chat_id' => $chat_id, 'photo' => rtrim(get_setting('bot_url'), '/') . '/' . $p['image_path'], 'caption' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
+                tg('sendPhoto', ['chat_id' => $chat_id, 'photo' => asset_url($p['image_path']), 'caption' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
             } else {
                 tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
             }

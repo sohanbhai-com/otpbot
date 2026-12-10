@@ -1,61 +1,99 @@
 <?php
-// store.php — ডাটাবেস ছাড়া ফ্ল্যাট-ফাইল (JSON) স্টোরেজ
-//
-// প্রতিটি টেবিল data/<name>.php ফাইলে থাকে। ফাইলের প্রথম লাইনে একটি PHP guard আছে,
-// তাই ভুল করে কেউ ব্রাউজারে ফাইলটি খুললেও ডেটা দেখা যাবে না (Apache ও Nginx দুটোতেই নিরাপদ)।
-// লেখার সময় ফাইল লক + temp ফাইল থেকে rename করা হয়, ফলে একসাথে অনেক ইউজার মেসেজ দিলেও ডেটা নষ্ট হয় না।
+// store.php — Vercel-এর জন্য: ডেটা Upstash Redis (REST API) এ থাকে।
+// Vercel এর ফাইলসিস্টেম read-only ও অস্থায়ী, তাই ফাইলে ডেটা রাখা যায় না।
+// প্রতিটি টেবিল Redis এ একটি JSON ভ্যালু (shop:tbl:<name>), লেখার সময় লক নেওয়া হয়।
 
-// Render/Docker: ডেটা persistent disk এ রাখতে env DATA_DIR দিন (যেমন /var/data/data)
-define('DATA_DIR', rtrim(getenv('DATA_DIR') ?: (__DIR__ . '/data'), '/'));
-// install.lock ডেটার সাথেই থাকে, তাই রিডিপ্লয়ে হারায় না
-define('LOCK_FILE', DATA_DIR . '/install.lock');
-define('DB_GUARD', "<?php http_response_code(403); exit; ?>\n");
-
-function db_init() {
-    if (!is_dir(DATA_DIR)) @mkdir(DATA_DIR, 0755, true);
-    $ht = DATA_DIR . '/.htaccess';
-    if (!file_exists($ht)) {
-        @file_put_contents($ht, "Require all denied\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n");
-    }
-    if (!file_exists(DATA_DIR . '/index.html')) @file_put_contents(DATA_DIR . '/index.html', '');
+function env($k) {
+    $v = getenv($k);
+    if ($v !== false && $v !== '') return $v;
+    return $_SERVER[$k] ?? ($_ENV[$k] ?? '');
 }
 
-function db_path($t) { return DATA_DIR . '/' . preg_replace('/[^a-z_]/', '', $t) . '.php'; }
+function kv_cfg() {
+    $url = env('KV_REST_API_URL') ?: env('UPSTASH_REDIS_REST_URL');
+    $tok = env('KV_REST_API_TOKEN') ?: env('UPSTASH_REDIS_REST_TOKEN');
+    if (!$url || !$tok) {
+        throw new RuntimeException("Redis ডেটা স্টোর সংযুক্ত নেই। Vercel → Storage থেকে Upstash Redis বানিয়ে প্রজেক্টে Connect করুন (KV_REST_API_URL ও KV_REST_API_TOKEN লাগবে), তারপর Redeploy দিন।");
+    }
+    return [rtrim($url, '/'), $tok];
+}
+
+function kv(array $cmd) {
+    list($url, $tok) = kv_cfg();
+    $last = '';
+    for ($i = 0; $i < 2; $i++) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => 1,
+            CURLOPT_POSTFIELDS => json_encode($cmd, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            CURLOPT_HTTPHEADER => ["Authorization: Bearer $tok", 'Content-Type: application/json'],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 10,
+        ]);
+        $raw = curl_exec($ch);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($raw !== false) {
+            $j = json_decode($raw, true);
+            if (is_array($j)) {
+                if (isset($j['error'])) throw new RuntimeException('Redis: ' . $j['error']);
+                return $j['result'] ?? null;
+            }
+            $last = 'invalid response';
+        } else {
+            $last = $err;
+        }
+    }
+    throw new RuntimeException("Redis কানেকশন ব্যর্থ: $last");
+}
+
+function db_key($t) { return 'shop:tbl:' . preg_replace('/[^a-z_]/', '', $t); }
+
+function is_installed() {
+    static $v = null;
+    if ($v !== null) return $v;
+    try {
+        $v = (kv(['GET', 'shop:installed']) === '1');
+    } catch (Throwable $e) {
+        http_response_code(500);
+        die("Storage error: " . htmlspecialchars($e->getMessage()));
+    }
+    return $v;
+}
+function mark_installed() { kv(['SET', 'shop:installed', '1']); }
 
 function db_decode($raw) {
-    if ($raw === false || $raw === '') return ['seq' => 0, 'rows' => []];
-    if (strpos($raw, DB_GUARD) === 0) $raw = substr($raw, strlen(DB_GUARD));
+    if ($raw === false || $raw === null || $raw === '') return ['seq' => 0, 'rows' => []];
     $d = json_decode($raw, true);
     if (!is_array($d) || !isset($d['rows']) || !is_array($d['rows'])) return ['seq' => 0, 'rows' => []];
     $d['seq'] = (int)($d['seq'] ?? 0);
     return $d;
 }
 
-// শুধু পড়া — rename atomic, তাই লক ছাড়াই সম্পূর্ণ ফাইল পাওয়া যায়
-function db_read($t) {
-    $p = db_path($t);
-    return db_decode(is_file($p) ? file_get_contents($p) : '');
-}
+function db_read($t) { return db_decode(kv(['GET', db_key($t)])); }
 
-// পড়া → বদলানো → লেখা, পুরোটা একটি exclusive লকের ভেতরে
+// পড়া → বদলানো → লেখা, পুরোটা Redis লকের ভেতরে
 function db_mutate($t, callable $fn) {
-    db_init();
-    $lock = fopen(DATA_DIR . '/' . preg_replace('/[^a-z_]/', '', $t) . '.lock', 'c');
-    if (!$lock) throw new RuntimeException("Cannot lock table $t");
-    flock($lock, LOCK_EX);
+    $key = db_key($t);
+    $lk = $key . ':lock';
+    $token = bin2hex(random_bytes(8));
+    $got = false;
+    $deadline = microtime(true) + 8;
+    while (microtime(true) < $deadline) {
+        if (kv(['SET', $lk, $token, 'NX', 'PX', 10000]) === 'OK') { $got = true; break; }
+        usleep(40000);
+    }
+    if (!$got) throw new RuntimeException("Table $t ব্যস্ত আছে, একটু পরে আবার চেষ্টা করুন");
     try {
-        $p = db_path($t);
-        $d = db_decode(is_file($p) ? file_get_contents($p) : '');
+        $d = db_decode(kv(['GET', $key]));
         $ret = $fn($d);
-        $tmp = $p . '.tmp' . getmypid();
-        if (file_put_contents($tmp, DB_GUARD . json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) === false) {
-            throw new RuntimeException("Cannot write table $t (data/ ফোল্ডারের পারমিশন চেক করুন)");
-        }
-        rename($tmp, $p);
+        kv(['SET', $key, json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
         return $ret;
     } finally {
-        flock($lock, LOCK_UN);
-        fclose($lock);
+        try {
+            kv(['EVAL', "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end", '1', $lk, $token]);
+        } catch (Throwable $e) { /* লক ১০ সেকেন্ডে নিজেই মুছে যাবে */ }
     }
 }
 
@@ -80,8 +118,7 @@ function db_insert($t, array $row) {
     });
 }
 
-// $field মান আগে থেকে থাকলে নতুন সারি বানায় না (একই ইউজারের দুটি একসাথে আসা মেসেজ থেকে ডুপ্লিকেট আটকায়)
-// রিটার্ন: [id, created(bool)]
+// $field মান আগে থেকে থাকলে নতুন সারি বানায় না. রিটার্ন: [id, created(bool)]
 function db_insert_unique($t, $field, $val, array $row) {
     return db_mutate($t, function (&$d) use ($field, $val, $row) {
         foreach ($d['rows'] as $r) {
@@ -115,6 +152,44 @@ function db_delete($t, callable $pred) {
     });
 }
 
+// ---------- অ্যাডমিন লগইন: সাইন করা কুকি (Vercel এ PHP session কাজ করে না) ----------
+function app_secret() {
+    static $sec = null;
+    if ($sec) return $sec;
+    if ($e = env('APP_SECRET')) return $sec = $e;
+    $v = setting_get('app_secret');
+    if (!$v) { setting_set_default('app_secret', bin2hex(random_bytes(32))); $v = setting_get('app_secret'); }
+    return $sec = $v;
+}
+function cookie_secure() { return (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') || !empty($_SERVER['HTTPS']); }
+function admin_login($id) {
+    $exp = time() + 7 * 86400;
+    $payload = $id . '.' . $exp;
+    $sig = hash_hmac('sha256', $payload, app_secret());
+    setcookie('adm', $payload . '.' . $sig, ['expires' => $exp, 'path' => '/', 'httponly' => true, 'secure' => cookie_secure(), 'samesite' => 'Lax']);
+    $_COOKIE['adm'] = $payload . '.' . $sig;
+}
+function admin_id() {
+    $c = $_COOKIE['adm'] ?? '';
+    $p = explode('.', $c);
+    if (count($p) !== 3) return null;
+    list($id, $exp, $sig) = $p;
+    if ((int)$exp < time()) return null;
+    if (!hash_equals(hash_hmac('sha256', $id . '.' . $exp, app_secret()), $sig)) return null;
+    return $id;
+}
+function admin_logout() {
+    setcookie('adm', '', ['expires' => time() - 3600, 'path' => '/']);
+    unset($_COOKIE['adm']);
+}
+
+// প্রোডাক্টের ছবি/ফাইল পুরোটাই সরাসরি URL (https://...) হিসেবে রাখা হয়
+function asset_url($path) {
+    $path = trim((string)$path);
+    if (preg_match('#^https?://#i', $path)) return $path;
+    return rtrim(setting_get('bot_url'), '/') . '/' . ltrim($path, '/');
+}
+
 // ---------- Settings (key => value) ----------
 function setting_get($k) {
     $d = db_read('settings');
@@ -127,4 +202,70 @@ function setting_set($k, $v) {
 
 function setting_set_default($k, $v) {
     db_mutate('settings', function (&$d) use ($k, $v) { if (!isset($d['rows'][$k])) $d['rows'][$k] = $v; });
+}
+
+// ---------- Telegram + Emonpay + অর্ডার অ্যাপ্রুভ (index.php ও admin.php দুটোতেই লাগে) ----------
+function tg_api($method, $data) {
+    $ch = curl_init("https://api.telegram.org/bot" . setting_get('bot_token') . "/$method");
+    curl_setopt($ch, CURLOPT_POST, 1);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 25);
+    $raw = curl_exec($ch);
+    if ($raw === false) { // হোস্টের CA পুরনো হলে SSL verify ছাড়া আবার চেষ্টা
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+        $raw = curl_exec($ch);
+    }
+    curl_close($ch);
+    return json_decode((string)$raw, true);
+}
+
+// Settings → "Emonpay Links": প্রতি লাইনে  amount|https://link
+function emon_links() {
+    $out = [];
+    foreach (preg_split('/\r\n|\r|\n/', (string)setting_get('emonpay_links')) as $line) {
+        if (preg_match('/^\s*(\d+(?:\.\d+)?)\s*[|=,\s]\s*(https:\/\/\S+)\s*$/', $line, $m)) {
+            $out[] = ['amount' => (float)$m[1], 'url' => $m[2]];
+        }
+    }
+    return $out;
+}
+function emon_link_for($amount) {
+    foreach (emon_links() as $l) if (abs($l['amount'] - (float)$amount) < 0.001) return $l['url'];
+    return null;
+}
+
+// অর্ডার review → completed/rejected (লকের ভেতরে, তাই দুইবার অ্যাপ্রুভ হলেও ফাইল একবারই যাবে)
+function order_decide($trx_id, $approve) {
+    $order = null; $state = 'missing';
+    db_mutate('orders', function (&$d) use ($trx_id, $approve, &$order, &$state) {
+        foreach ($d['rows'] as &$r) {
+            if ($r['trx_id'] === $trx_id) {
+                if ($r['status'] === 'review') {
+                    $r['status'] = $approve ? 'completed' : 'rejected';
+                    $r['decided_at'] = date('Y-m-d H:i:s');
+                    $order = $r; $state = 'done';
+                } else { $state = $r['status']; }
+                break;
+            }
+        }
+    });
+    if ($state !== 'done') return [false, $state];
+
+    $product = db_find('products', 'id', $order['product_id']);
+    $pname = $product ? $product['name'] : 'Product';
+    if ($approve) {
+        $msg = "✅ <b>সম্মানিত গ্রাহক, আপনার পেমেন্টটি যাচাই করে গ্রহণ করা হয়েছে!</b>\n\n🛍 <b>প্রোডাক্ট:</b> " . htmlspecialchars($pname) . "\n\n<i>আপনার ফাইলটি নিচে দেওয়া হলো। ধন্যবাদ।</i>";
+        tg_api('sendMessage', ['chat_id' => $order['user_id'], 'text' => $msg, 'parse_mode' => 'HTML']);
+        if ($product && $product['file_path']) {
+            tg_api('sendDocument', ['chat_id' => $order['user_id'], 'document' => asset_url($product['file_path'])]);
+        }
+    } else {
+        $msg = "❌ <b>দুঃখিত, আপনার পেমেন্টটি যাচাই করা যায়নি।</b>\n\n🛍 <b>প্রোডাক্ট:</b> " . htmlspecialchars($pname) . "\n🔖 <b>TrxID:</b> <code>" . htmlspecialchars($order['user_trx'] ?? '') . "</code>\n\nসঠিক TrxID ও পরিমাণ দিয়ে আবার চেষ্টা করুন অথবা সাপোর্টে যোগাযোগ করুন।";
+        tg_api('sendMessage', ['chat_id' => $order['user_id'], 'text' => $msg, 'parse_mode' => 'HTML']);
+    }
+    return [true, 'done'];
 }

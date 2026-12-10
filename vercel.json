@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "builds": [
+    { "src": "index.php", "use": "vercel-php@0.7.4" },
+    { "src": "admin.php", "use": "vercel-php@0.7.4" },
+    { "src": "install.php", "use": "vercel-php@0.7.4" },
+    { "src": "fix.php", "use": "vercel-php@0.7.4" }
+  ],
+  "routes": [
+    { "src": "/admin(?:\\.php)?", "dest": "/admin.php" },
+    { "src": "/install(?:\\.php)?", "dest": "/install.php" },
+    { "src": "/fix(?:\\.php)?", "dest": "/fix.php" },
+    { "src": "/(.*)", "dest": "/index.php" }
+  ]
+}

@@ -3,7 +3,12 @@ require_once __DIR__ . '/store.php';
 // install.php
 error_reporting(E_ALL);
 
-if (file_exists(LOCK_FILE)) {
+try { kv(['PING']); } catch (Throwable $e) {
+    http_response_code(500);
+    die("<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1.0'><link href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css' rel='stylesheet'></head><body class='bg-light d-flex align-items-center justify-content-center vh-100 p-3'><div class='card p-4 border' style='max-width:560px'><h5 class='text-danger fw-bold'>Storage সংযুক্ত নেই</h5><p class='mb-0'>" . htmlspecialchars($e->getMessage()) . "</p></div></body></html>");
+}
+
+if (is_installed()) {
     die("<!DOCTYPE html>
     <html lang='en'>
     <head>
@@ -17,7 +22,7 @@ if (file_exists(LOCK_FILE)) {
         <div class='card p-5 border text-center' style='max-width: 500px; width: 100%; border-radius: 12px; background: #fff;'>
             <i class='bi bi-shield-lock text-warning mb-3' style='font-size: 4rem;'></i>
             <h4 class='fw-bold text-dark mb-3'>System Already Installed</h4>
-            <p class='text-muted mb-4'>The system is currently locked. To reinstall, you must delete the <code>install.lock</code> file from your server.</p>
+            <p class='text-muted mb-4'>The system is currently locked. To reinstall, delete the key <code>shop:installed</code> from your Upstash Redis (Data Browser).</p>
             <a href='admin.php' class='btn btn-primary btn-lg fw-bold w-100 border-0'>Go to Admin Portal</a>
         </div>
     </body>
@@ -35,11 +40,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     try {
         require_once __DIR__ . '/store.php';
-        db_init();
-        if (!is_dir(DATA_DIR) || !is_writable(DATA_DIR)) {
-            throw new Exception("data/ ফোল্ডার তৈরি বা লেখা যাচ্ছে না। ফোল্ডারের পারমিশন (755 বা 775) চেক করুন।");
-        }
-
         // Admin
         db_mutate('admins', function (&$d) use ($admin_user, $admin_pass) {
             $d['rows'] = [];
@@ -51,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             'bot_token' => $bot_token, 'bot_url' => $bot_url,
             'bot_username' => 'YOUR_BOT_USERNAME',
             'nagorik_url' => 'https://api.nagorikpay.com/v1', 'nagorik_key' => 'YOUR_NAGORIK_KEY',
-            'openrouter_key' => 'YOUR_OPENROUTER_KEY', 'ai_model' => 'openai/gpt-4o-mini',
+            'gemini_key' => '', 'ai_model' => 'gemini-flash-latest',
             'ai_prompt' => "You are a professional human support agent for our digital store. Never mention AI. Always respond naturally like a real human. Guide users to products politely.",
             'ai_enabled' => '1', 'ref_reward' => '50'
         ];
@@ -70,8 +70,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         curl_exec($ch);
         curl_close($ch);
 
-        file_put_contents(LOCK_FILE, 'locked');
-        if(!is_dir('uploads')) mkdir('uploads', 0777, true);
+        mark_installed();
 
         $success = true;
 

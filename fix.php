@@ -93,23 +93,20 @@ function clean_token($t) {
     return $t;
 }
 
-// 1. CHECK INSTALLATION
+// 1. CHECK STORAGE (Upstash Redis) + INSTALLATION
 require_once __DIR__ . '/store.php';
-if (!file_exists(LOCK_FILE)) {
-    logResult("Installation", "MISSING", "install.lock পাওয়া যায়নি। প্রথমে install.php চালান।", false);
+try {
+    kv(['PING']);
+    logResult("Redis Storage", "OK", "Upstash Redis কানেক্টেড, ডেটা এখানে স্থায়ীভাবে থাকছে।");
+} catch (Throwable $e) {
+    logResult("Redis Storage", "FAILED", htmlspecialchars($e->getMessage()), false);
+    die("</div></div></div></body></html>");
+}
+if (!is_installed()) {
+    logResult("Installation", "MISSING", "সিস্টেম ইনস্টল করা হয়নি। প্রথমে /install চালান।", false);
     die("</div></div></div></body></html>");
 }
 logResult("Installation", "OK", "System is installed.");
-
-// 2. CHECK DATA STORAGE (no database)
-db_init();
-$probe = DATA_DIR . '/.write_test';
-if (!is_dir(DATA_DIR) || @file_put_contents($probe, 'ok') === false) {
-    logResult("Data Folder", "NOT WRITABLE", "data/ ফোল্ডারে লেখা যাচ্ছে না। পারমিশন 755/775 করুন।", false);
-    die("</div></div></div></body></html>");
-}
-@unlink($probe);
-logResult("Data Folder", "OK", "data/ ফোল্ডার লেখার উপযোগী। ডাটাবেস লাগছে না।");
 
 // 3. AUTO-FIX SETTINGS (Spaces & Slashes)
 $token = clean_token(setting_get('bot_token'));
@@ -207,6 +204,30 @@ if ($res && $res['ok']) {
 } else {
     logResult("Webhook Health", "UNKNOWN", "Could not fetch webhook status from Telegram.", false);
 }
+
+// 8. CHECK GEMINI AI KEY
+$gk = env('GEMINI_API_KEY') ?: setting_get('gemini_key');
+$gm = trim((string)setting_get('ai_model')); if ($gm === '' || strpos($gm, '/') !== false) $gm = 'gemini-flash-latest';
+if (!$gk) {
+    logResult("Gemini AI", "NO KEY", "Gemini API Key সেট করা নেই। Vercel env <code>GEMINI_API_KEY</code> অথবা Admin → Settings এ দিন।", false);
+} else {
+    $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/" . rawurlencode($gm) . ":generateContent");
+    curl_setopt($ch, CURLOPT_POST, 1);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(['contents' => [['role' => 'user', 'parts' => [['text' => 'Say OK']]]], 'generationConfig' => ['maxOutputTokens' => 64]]));
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-goog-api-key: $gk", "Content-Type: application/json"]);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 9);
+    $gr = json_decode((string)curl_exec($ch), true);
+    $gerr = curl_error($ch);
+    curl_close($ch);
+    if (isset($gr['candidates'])) {
+        logResult("Gemini AI", "OK", "মডেল <b>" . htmlspecialchars($gm) . "</b> সঠিকভাবে উত্তর দিচ্ছে।");
+    } else {
+        $why = htmlspecialchars($gr['error']['message'] ?? ($gerr ?: 'No response'));
+        logResult("Gemini AI", "ERROR", "Gemini বলছে: <b>{$why}</b> (Key বা মডেলের নাম চেক করুন)", false);
+    }
+}
+
 ?>
         </div>
     </div>
