@@ -9,11 +9,27 @@ function env($k) {
     return $_SERVER[$k] ?? ($_ENV[$k] ?? '');
 }
 
+// env নামের শেষ অংশ দিয়ে খোঁজে — Vercel এ Redis Connect করার সময় প্রিফিক্স দিলেও (যেমন STORAGE_KV_REST_API_URL) কাজ করে
+function env_find(array $suffixes) {
+    $all = array_merge(is_array($_ENV) ? $_ENV : [], is_array($_SERVER) ? $_SERVER : [], getenv() ?: []);
+    foreach ($all as $k => $v) {
+        if (!is_string($v) || $v === '' || stripos($k, 'READ_ONLY') !== false) continue;
+        foreach ($suffixes as $suf) {
+            if (substr($k, -strlen($suf)) === $suf) return $v;
+        }
+    }
+    return '';
+}
+
 function kv_cfg() {
-    $url = env('KV_REST_API_URL') ?: env('UPSTASH_REDIS_REST_URL');
-    $tok = env('KV_REST_API_TOKEN') ?: env('UPSTASH_REDIS_REST_TOKEN');
+    $url = env('KV_REST_API_URL') ?: env('UPSTASH_REDIS_REST_URL') ?: env_find(['REST_API_URL', 'REDIS_REST_URL']);
+    $tok = env('KV_REST_API_TOKEN') ?: env('UPSTASH_REDIS_REST_TOKEN') ?: env_find(['REST_API_TOKEN', 'REDIS_REST_TOKEN']);
     if (!$url || !$tok) {
-        throw new RuntimeException("Redis ডেটা স্টোর সংযুক্ত নেই। Vercel → Storage থেকে Upstash Redis বানিয়ে প্রজেক্টে Connect করুন (KV_REST_API_URL ও KV_REST_API_TOKEN লাগবে), তারপর Redeploy দিন।");
+        $names = [];
+        $all = array_merge(is_array($_ENV) ? $_ENV : [], is_array($_SERVER) ? $_SERVER : [], getenv() ?: []);
+        foreach (array_keys($all) as $k) if (preg_match('/KV|REDIS|UPSTASH|STORAGE/i', $k)) $names[] = $k;
+        $found = $names ? implode(', ', array_unique($names)) : 'কিছুই পাওয়া যায়নি';
+        throw new RuntimeException("Redis ডেটা স্টোর সংযুক্ত নেই। Vercel → Storage থেকে Upstash Redis Connect করে Deployments → Redeploy দিন। (কোড যে env নামগুলো দেখতে পেয়েছে: $found)");
     }
     return [rtrim($url, '/'), $tok];
 }
