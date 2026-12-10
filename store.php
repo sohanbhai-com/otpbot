@@ -9,75 +9,16 @@ function env($k) {
     return $_SERVER[$k] ?? ($_ENV[$k] ?? '');
 }
 
-// env নামের শেষ অংশ দিয়ে খোঁজে — Vercel এ Redis Connect করার সময় প্রিফিক্স দিলেও (যেমন STORAGE_KV_REST_API_URL) কাজ করে
-function env_find(array $suffixes) {
-    $all = array_merge(is_array($_ENV) ? $_ENV : [], is_array($_SERVER) ? $_SERVER : [], getenv() ?: []);
-    foreach ($all as $k => $v) {
-        if (!is_string($v) || $v === '' || stripos($k, 'READ_ONLY') !== false) continue;
-        foreach ($suffixes as $suf) {
-            if (substr($k, -strlen($suf)) === $suf) return $v;
-        }
-    }
-    return '';
-}
+// ---------- ফাইল স্টোরেজ (Redis ছাড়া) ----------
+// সতর্কতা: Vercel এ শুধু /tmp এ লেখা যায়, আর ফাংশন রিস্টার্ট হলে (কিছুক্ষণ নিষ্ক্রিয় থাকলে/নতুন ডিপ্লয়ে) /tmp খালি হয়ে যায়।
+// তাই এই ভার্সনে প্রোডাক্ট/অর্ডার/ইউজার ডেটা স্থায়ী থাকে না। সেটিংস env থেকে আবার তৈরি হয়।
+define('DATA_DIR', rtrim(sys_get_temp_dir(), '/') . '/shopdata');
+define('LOCK_FILE', DATA_DIR . '/install.lock');
 
-function kv_cfg() {
-    $url = env('KV_REST_API_URL') ?: env('UPSTASH_REDIS_REST_URL') ?: env_find(['REST_API_URL', 'REDIS_REST_URL']);
-    $tok = env('KV_REST_API_TOKEN') ?: env('UPSTASH_REDIS_REST_TOKEN') ?: env_find(['REST_API_TOKEN', 'REDIS_REST_TOKEN']);
-    if (!$url || !$tok) {
-        $names = [];
-        $all = array_merge(is_array($_ENV) ? $_ENV : [], is_array($_SERVER) ? $_SERVER : [], getenv() ?: []);
-        foreach (array_keys($all) as $k) if (preg_match('/KV|REDIS|UPSTASH|STORAGE/i', $k)) $names[] = $k;
-        $found = $names ? implode(', ', array_unique($names)) : 'কিছুই পাওয়া যায়নি';
-        throw new RuntimeException("Redis ডেটা স্টোর সংযুক্ত নেই। Vercel → Storage থেকে Upstash Redis Connect করে Deployments → Redeploy দিন। (কোড যে env নামগুলো দেখতে পেয়েছে: $found)");
-    }
-    return [rtrim($url, '/'), $tok];
-}
+function kv(array $cmd) { return 'PONG'; } // install/fix এর পুরনো কলের জন্য
 
-function kv(array $cmd) {
-    list($url, $tok) = kv_cfg();
-    $last = '';
-    for ($i = 0; $i < 2; $i++) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => 1,
-            CURLOPT_POSTFIELDS => json_encode($cmd, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            CURLOPT_HTTPHEADER => ["Authorization: Bearer $tok", 'Content-Type: application/json'],
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 10,
-        ]);
-        $raw = curl_exec($ch);
-        $err = curl_error($ch);
-        curl_close($ch);
-        if ($raw !== false) {
-            $j = json_decode($raw, true);
-            if (is_array($j)) {
-                if (isset($j['error'])) throw new RuntimeException('Redis: ' . $j['error']);
-                return $j['result'] ?? null;
-            }
-            $last = 'invalid response';
-        } else {
-            $last = $err;
-        }
-    }
-    throw new RuntimeException("Redis কানেকশন ব্যর্থ: $last");
-}
-
-function db_key($t) { return 'shop:tbl:' . preg_replace('/[^a-z_]/', '', $t); }
-
-function is_installed() {
-    static $v = null;
-    if ($v !== null) return $v;
-    try {
-        $v = (kv(['GET', 'shop:installed']) === '1');
-    } catch (Throwable $e) {
-        http_response_code(500);
-        die("Storage error: " . htmlspecialchars($e->getMessage()));
-    }
-    return $v;
-}
-function mark_installed() { kv(['SET', 'shop:installed', '1']); }
+function db_init() { if (!is_dir(DATA_DIR)) @mkdir(DATA_DIR, 0777, true); }
+function db_path($t) { return DATA_DIR . '/' . preg_replace('/[^a-z_]/', '', $t) . '.json'; }
 
 function db_decode($raw) {
     if ($raw === false || $raw === null || $raw === '') return ['seq' => 0, 'rows' => []];
@@ -87,79 +28,54 @@ function db_decode($raw) {
     return $d;
 }
 
-function db_read($t) { return db_decode(kv(['GET', db_key($t)])); }
+function db_read($t) {
+    $p = db_path($t);
+    return db_decode(is_file($p) ? file_get_contents($p) : '');
+}
 
-// পড়া → বদলানো → লেখা, পুরোটা Redis লকের ভেতরে
 function db_mutate($t, callable $fn) {
-    $key = db_key($t);
-    $lk = $key . ':lock';
-    $token = bin2hex(random_bytes(8));
-    $got = false;
-    $deadline = microtime(true) + 8;
-    while (microtime(true) < $deadline) {
-        if (kv(['SET', $lk, $token, 'NX', 'PX', 10000]) === 'OK') { $got = true; break; }
-        usleep(40000);
-    }
-    if (!$got) throw new RuntimeException("Table $t ব্যস্ত আছে, একটু পরে আবার চেষ্টা করুন");
+    db_init();
+    $lock = fopen(DATA_DIR . '/' . preg_replace('/[^a-z_]/', '', $t) . '.lock', 'c');
+    if (!$lock) throw new RuntimeException("Cannot lock table $t");
+    flock($lock, LOCK_EX);
     try {
-        $d = db_decode(kv(['GET', $key]));
+        $p = db_path($t);
+        $d = db_decode(is_file($p) ? file_get_contents($p) : '');
         $ret = $fn($d);
-        kv(['SET', $key, json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+        $tmp = $p . '.tmp' . getmypid();
+        if (file_put_contents($tmp, json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) === false) {
+            throw new RuntimeException("Cannot write table $t");
+        }
+        rename($tmp, $p);
         return $ret;
     } finally {
-        try {
-            kv(['EVAL', "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end", '1', $lk, $token]);
-        } catch (Throwable $e) { /* লক ১০ সেকেন্ডে নিজেই মুছে যাবে */ }
+        flock($lock, LOCK_UN);
+        fclose($lock);
     }
 }
 
 function db_all($t) { return array_values(db_read($t)['rows']); }
-
-function db_where($t, callable $pred) {
-    return array_values(array_filter(db_read($t)['rows'], $pred));
-}
-
+function db_where($t, callable $pred) { return array_values(array_filter(db_read($t)['rows'], $pred)); }
 function db_find($t, $field, $val) {
-    foreach (db_read($t)['rows'] as $r) {
-        if (isset($r[$field]) && (string)$r[$field] === (string)$val) return $r;
-    }
+    foreach (db_read($t)['rows'] as $r) if (isset($r[$field]) && (string)$r[$field] === (string)$val) return $r;
     return null;
 }
-
 function db_insert($t, array $row) {
-    return db_mutate($t, function (&$d) use ($row) {
-        $row['id'] = ++$d['seq'];
-        $d['rows'][] = $row;
-        return $row['id'];
-    });
+    return db_mutate($t, function (&$d) use ($row) { $row['id'] = ++$d['seq']; $d['rows'][] = $row; return $row['id']; });
 }
-
-// $field মান আগে থেকে থাকলে নতুন সারি বানায় না. রিটার্ন: [id, created(bool)]
 function db_insert_unique($t, $field, $val, array $row) {
     return db_mutate($t, function (&$d) use ($field, $val, $row) {
-        foreach ($d['rows'] as $r) {
-            if (isset($r[$field]) && (string)$r[$field] === (string)$val) return [$r['id'], false];
-        }
-        $row['id'] = ++$d['seq'];
-        $d['rows'][] = $row;
-        return [$row['id'], true];
+        foreach ($d['rows'] as $r) if (isset($r[$field]) && (string)$r[$field] === (string)$val) return [$r['id'], false];
+        $row['id'] = ++$d['seq']; $d['rows'][] = $row; return [$row['id'], true];
     });
 }
-
-// $changes: array অথবা callable(row) => array
 function db_update($t, callable $pred, $changes) {
     return db_mutate($t, function (&$d) use ($pred, $changes) {
         $n = 0;
-        foreach ($d['rows'] as &$r) {
-            if ($pred($r)) {
-                $r = array_merge($r, is_callable($changes) ? $changes($r) : $changes);
-                $n++;
-            }
-        }
+        foreach ($d['rows'] as &$r) if ($pred($r)) { $r = array_merge($r, is_callable($changes) ? $changes($r) : $changes); $n++; }
         return $n;
     });
 }
-
 function db_delete($t, callable $pred) {
     return db_mutate($t, function (&$d) use ($pred) {
         $before = count($d['rows']);
@@ -168,11 +84,38 @@ function db_delete($t, callable $pred) {
     });
 }
 
+// ---------- ইনস্টল: env থেকে নিজে নিজে (রিস্টার্টের পর আবার /install করতে হবে না) ----------
+// Vercel Environment Variables: ADMIN_USER, ADMIN_PASS, BOT_TOKEN, BOT_URL
+function mark_installed() { db_init(); file_put_contents(LOCK_FILE, 'locked'); }
+
+function is_installed() {
+    if (file_exists(LOCK_FILE)) return true;
+    $u = env('ADMIN_USER'); $p = env('ADMIN_PASS'); $tk = env('BOT_TOKEN'); $url = rtrim(env('BOT_URL'), '/');
+    if ($u && $p && $tk && $url) {
+        db_init();
+        db_mutate('admins', function (&$d) use ($u, $p) {
+            $d['rows'] = [['id' => ++$d['seq'], 'username' => $u, 'password' => password_hash($p, PASSWORD_DEFAULT)]];
+        });
+        foreach ([
+            'bot_token' => $tk, 'bot_url' => $url, 'bot_username' => 'YOUR_BOT_USERNAME',
+            'nagorik_url' => 'https://api.nagorikpay.com/v1', 'nagorik_key' => 'YOUR_NAGORIK_KEY',
+            'gemini_key' => '', 'ai_model' => 'gemini-flash-latest',
+            'ai_prompt' => "You are a professional human support agent for our digital store. Never mention AI. Always respond naturally like a real human. Guide users to products politely.",
+            'ai_enabled' => '1', 'ref_reward' => '50'
+        ] as $k => $v) setting_set_default($k, $v);
+        foreach (['users', 'categories', 'products', 'orders', 'referrals'] as $t) db_mutate($t, function (&$d) {});
+        mark_installed();
+        return true;
+    }
+    return false;
+}
+
 // ---------- অ্যাডমিন লগইন: সাইন করা কুকি (Vercel এ PHP session কাজ করে না) ----------
 function app_secret() {
     static $sec = null;
     if ($sec) return $sec;
     if ($e = env('APP_SECRET')) return $sec = $e;
+    if (env('ADMIN_PASS') && env('BOT_TOKEN')) return $sec = hash('sha256', env('ADMIN_PASS') . '|' . env('BOT_TOKEN') . '|shop');
     $v = setting_get('app_secret');
     if (!$v) { setting_set_default('app_secret', bin2hex(random_bytes(32))); $v = setting_get('app_secret'); }
     return $sec = $v;
@@ -208,6 +151,8 @@ function asset_url($path) {
 
 // ---------- Settings (key => value) ----------
 function setting_get($k) {
+    $e = env('SET_' . strtoupper($k));
+    if ($e !== '') return $e;
     $d = db_read('settings');
     return isset($d['rows'][$k]) ? $d['rows'][$k] : '';
 }

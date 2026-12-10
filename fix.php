@@ -97,9 +97,9 @@ function clean_token($t) {
 require_once __DIR__ . '/store.php';
 try {
     kv(['PING']);
-    logResult("Redis Storage", "OK", "Upstash Redis কানেক্টেড, ডেটা এখানে স্থায়ীভাবে থাকছে।");
+    logResult("File Storage", "OK", "অস্থায়ী ফাইল স্টোরেজ (/tmp) চালু আছে, রিস্টার্টে ডেটা মুছে যেতে পারে।");
 } catch (Throwable $e) {
-    logResult("Redis Storage", "FAILED", htmlspecialchars($e->getMessage()), false);
+    logResult("File Storage", "FAILED", htmlspecialchars($e->getMessage()), false);
     die("</div></div></div></body></html>");
 }
 if (!is_installed()) {
