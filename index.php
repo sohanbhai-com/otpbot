@@ -1,4 +1,10 @@
 <?php
+// একটাই ফাংশন (index.php) সব রুট চালায়, তাই সবাই একই /tmp ডেটা দেখে
+$__r = $_GET['r'] ?? '';
+if ($__r === 'admin')   { require __DIR__ . '/admin.php';   exit; }
+if ($__r === 'install') { require __DIR__ . '/install.php'; exit; }
+if ($__r === 'fix')     { require __DIR__ . '/fix.php';     exit; }
+
 // index.php
 error_reporting(0);
 require_once __DIR__ . '/store.php';
