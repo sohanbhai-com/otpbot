@@ -38,7 +38,7 @@ $current_page = basename($_SERVER['PHP_SELF']);
         display: flex;
         flex-direction: column;
         align-items: center;
-        width: 25%;
+        width: 20%;
         transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
         position: relative;
     }
@@ -101,6 +101,11 @@ $current_page = basename($_SERVER['PHP_SELF']);
     <a href="addfund.php" class="nav-item <?= ($current_page == 'addfund.php') ? 'active' : '' ?>">
         <i class="bi bi-wallet<?= ($current_page == 'addfund.php') ? '-fill' : '2' ?>"></i>
         Wallet
+    </a>
+    
+    <a href="api_docs.php" class="nav-item <?= ($current_page == 'api_docs.php') ? 'active' : '' ?>">
+        <i class="bi bi-code-square"></i>
+        API Docs
     </a>
     
     <a href="account.php" class="nav-item <?= ($current_page == 'account.php') ? 'active' : '' ?>">

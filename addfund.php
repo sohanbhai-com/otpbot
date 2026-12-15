@@ -28,7 +28,8 @@ $base_url = $protocol . $_SERVER['HTTP_HOST'] . dirname($_SERVER['REQUEST_URI'])
 // Fetch Urontopay Credentials
 $u_stmt = $pdo->query("SELECT * FROM gateways WHERE type = 'auto' AND name = 'Urontopay Auto'");
 $urontopay = $u_stmt->fetch(PDO::FETCH_ASSOC);
-$u_creds = $urontopay ? json_decode($urontopay['credentials'], true) : [];
+$urontopay = false; // Urontopay অ্যাডমিন থেকে বাদ দেওয়া হয়েছে
+$u_creds = [];
 
 // Brand Pay (আপনার বটের মতো Brand Key + Gateway Link)
 $bp = bp_load($pdo);

@@ -590,6 +590,9 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
                     Min - Max<br><b><span id="s_min">0</span> - <span id="s_max">0</span></b>
                 </div>
             </div>
+            <div id="s_time_row" class="text-center mt-2 pt-2 border-top d-none">
+                Average Time<br><b><span id="s_time"></span></b>
+            </div>
         </div>
 
         <div class="mb-3">
@@ -652,6 +655,13 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
         loadServices(catId);
     }
 
+    function avgTimeText(s) {
+        const v = parseInt(s.avg_time_value) || 0;
+        if (v <= 0) return '';
+        const u = ['minutes','hours','days'].includes(s.avg_time_unit) ? s.avg_time_unit : 'minutes';
+        return v + ' ' + u;
+    }
+
     function loadServices(catId) {
         const serviceSelect = document.getElementById("service");
         serviceSelect.innerHTML = '<option value="" selected disabled>Choose a service...</option>';
@@ -661,7 +671,7 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
         allServices.forEach(s => {
             if (s.category_id == catId) {
                 hasServices = true;
-                serviceSelect.innerHTML += `<option value="${s.id}" data-price="${s.sell_price}" data-min="${s.min_qty}" data-max="${s.max_qty}">${s.name}</option>`;
+                serviceSelect.innerHTML += `<option value="${s.id}" data-price="${s.sell_price}" data-min="${s.min_qty}" data-max="${s.max_qty}" data-time="${avgTimeText(s)}">${s.name}</option>`;
             }
         });
         
@@ -679,6 +689,9 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
             document.getElementById("s_price").innerText = parseFloat(option.getAttribute("data-price")).toFixed(4);
             document.getElementById("s_min").innerText = option.getAttribute("data-min");
             document.getElementById("s_max").innerText = option.getAttribute("data-max");
+            const t = option.getAttribute("data-time") || "";
+            document.getElementById("s_time").innerText = t;
+            document.getElementById("s_time_row").classList.toggle("d-none", t === "");
             document.getElementById("service_desc").classList.remove("d-none");
         } else {
             document.getElementById("service_desc").classList.add("d-none");

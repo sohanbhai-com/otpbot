@@ -678,6 +678,7 @@ class FileDB
                 'id' => ['int', null], 'category_id' => ['int', 0], 'api_service_id' => ['str', ''],
                 'name' => ['str', ''], 'min_qty' => ['int', 1], 'max_qty' => ['int', 100000],
                 'api_price' => ['d4', '0.0000'], 'sell_price' => ['d4', '0.0000'], 'status' => ['int', 1],
+                'avg_time_value' => ['int', 0], 'avg_time_unit' => ['str', 'minutes'],
             ],
         ],
         'orders' => [

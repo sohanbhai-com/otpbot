@@ -38,6 +38,14 @@ if (isset($_POST['update_profit'])) {
     }
 }
 
+// Average Time (অ্যাডমিন সার্ভিস অ্যাড/এডিটে)
+function avg_time_input() {
+    $v = max(0, (int)($_POST['avg_time_value'] ?? 0));
+    $u = $_POST['avg_time_unit'] ?? 'minutes';
+    if (!in_array($u, ['minutes', 'hours', 'days'], true)) $u = 'minutes';
+    return [$v, $u];
+}
+
 // Fetch Settings
 $stmt = $pdo->query("SELECT smm_api_key, smm_api_url FROM settings WHERE id = 1");
 $settings = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -65,9 +73,12 @@ if (isset($_POST['edit_service'])) {
             min_qty = ?, 
             max_qty = ?, 
             api_price = ?, 
-            sell_price = ? 
+            sell_price = ?, 
+            avg_time_value = ?, 
+            avg_time_unit = ? 
             WHERE id = ?");
-        if ($update->execute([$category_id, $api_service_id, $name, $min_qty, $max_qty, $api_price_usd, $sell_price_bdt, $id])) {
+        [$at_v, $at_u] = avg_time_input();
+        if ($update->execute([$category_id, $api_service_id, $name, $min_qty, $max_qty, $api_price_usd, $sell_price_bdt, $at_v, $at_u, $id])) {
             $message = "<div class='alert alert-success custom-alert'><i class='bi bi-check-circle-fill me-2'></i> ✅ Service Updated Successfully!</div>";
         }
     }
@@ -121,8 +132,9 @@ if (isset($_POST['auto_fetch'])) {
                             $cost_bdt = $api_price_usd * $usd_rate;
                             $sell_price_bdt = $cost_bdt * (1 + ($profit_percent / 100));
                             
-                            $insert = $pdo->prepare("INSERT INTO services (category_id, api_service_id, name, min_qty, max_qty, api_price, sell_price, status) VALUES (?, ?, ?, ?, ?, ?, ?, 1)");
-                            if ($insert->execute([$category_id, $service_id, $name, $min, $max, $api_price_usd, $sell_price_bdt])) {
+                            [$at_v, $at_u] = avg_time_input();
+                            $insert = $pdo->prepare("INSERT INTO services (category_id, api_service_id, name, min_qty, max_qty, api_price, sell_price, avg_time_value, avg_time_unit, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)");
+                            if ($insert->execute([$category_id, $service_id, $name, $min, $max, $api_price_usd, $sell_price_bdt, $at_v, $at_u])) {
                                 $message = "<div class='alert alert-success custom-alert'><i class='bi bi-check-circle-fill me-2'></i> ✅ Service Added!<br>💲 Cost: <b>$$api_price_usd</b> | 🏷️ Sell: <b>৳" . number_format($sell_price_bdt, 2) . "</b> | 📈 Profit: <b>{$profit_percent}%</b></div>";
                             }
                             break;
@@ -156,8 +168,9 @@ if (isset($_POST['manual_add'])) {
     } elseif ($sell_price_bdt <= 0) {
         $message = "<div class='alert alert-danger custom-alert'><i class='bi bi-exclamation-triangle-fill me-2'></i> ⚠️ Sell price must be greater than 0!</div>";
     } else {
-        $insert = $pdo->prepare("INSERT INTO services (category_id, api_service_id, name, min_qty, max_qty, api_price, sell_price, status) VALUES (?, ?, ?, ?, ?, ?, ?, 1)");
-        if ($insert->execute([$category_id, $api_service_id, $name, $min_qty, $max_qty, $api_price_usd, $sell_price_bdt])) {
+        [$at_v, $at_u] = avg_time_input();
+        $insert = $pdo->prepare("INSERT INTO services (category_id, api_service_id, name, min_qty, max_qty, api_price, sell_price, avg_time_value, avg_time_unit, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)");
+        if ($insert->execute([$category_id, $api_service_id, $name, $min_qty, $max_qty, $api_price_usd, $sell_price_bdt, $at_v, $at_u])) {
             $message = "<div class='alert alert-success custom-alert'><i class='bi bi-check-circle-fill me-2'></i> ✅ Service Added Manually!</div>";
         }
     }
@@ -425,7 +438,17 @@ foreach ($services as $srv) {
                             💰 Auto convert USD → BDT with <b class="text-success"><?= $profit_percent ?>% profit</b>
                         </small>
                     </div>
-                    <button type="submit" name="auto_fetch" class="btn btn-primary w-100 fw-bold"><i class="bi bi-cloud-download-fill me-1"></i> Fetch & Add</button>
+                    <div class="mb-3">
+                            <label class="form-label text-muted small fw-bold">⏱️ Average Time</label>
+                            <div class="input-group">
+                                <input type="number" min="0" name="avg_time_value" class="form-control" placeholder="e.g. 1" value="">
+                                <select name="avg_time_unit" class="form-select" style="max-width:120px;">
+                                    <option value="minutes">Minutes</option>
+                                    <option value="hours">Hours</option>
+                                    <option value="days">Days</option>
+                                </select>
+                            </div>
+                    </div>                    <button type="submit" name="auto_fetch" class="btn btn-primary w-100 fw-bold"><i class="bi bi-cloud-download-fill me-1"></i> Fetch & Add</button>
                 </form>
             </div>
         </div>
@@ -469,7 +492,17 @@ foreach ($services as $srv) {
                             <input type="text" name="sell_price" id="sell_price_input" class="form-control border-success" required>
                             <small class="text-muted" style="font-size:11px;">💡 <?= $profit_percent ?>% profit auto-calculated</small>
                         </div>
-                    </div>
+                        <div class="col-12 mb-3">
+                            <label class="form-label text-muted small fw-bold">⏱️ Average Time</label>
+                            <div class="input-group">
+                                <input type="number" min="0" name="avg_time_value" class="form-control" placeholder="e.g. 1" value="">
+                                <select name="avg_time_unit" class="form-select" style="max-width:120px;">
+                                    <option value="minutes">Minutes</option>
+                                    <option value="hours">Hours</option>
+                                    <option value="days">Days</option>
+                                </select>
+                            </div>
+                        </div>                    </div>
                     <button type="submit" name="manual_add" class="btn-dark-custom w-100 fw-bold"><i class="bi bi-save2-fill me-1"></i> Save Service</button>
                 </form>
             </div>
@@ -625,6 +658,19 @@ foreach ($services as $srv) {
                         <div class="floating-group">
                             <label class="form-label text-success">🏷️ Sell Price (BDT)</label>
                             <input type="text" name="sell_price" class="form-control border-success" value="<?= $srv['sell_price'] ?>" required>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <div class="floating-group">
+                            <label class="form-label">⏱️ Average Time</label>
+                            <div class="input-group">
+                                <input type="number" min="0" name="avg_time_value" class="form-control" value="<?= (int)($srv['avg_time_value'] ?? 0) ?>">
+                                <select name="avg_time_unit" class="form-select" style="max-width:120px;">
+                                    <?php foreach (['minutes'=>'Minutes','hours'=>'Hours','days'=>'Days'] as $uk=>$ul): ?>
+                                    <option value="<?= $uk ?>" <?= (($srv['avg_time_unit'] ?? 'minutes') === $uk) ? 'selected' : '' ?>><?= $ul ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
                         </div>
                     </div>
                 </div>

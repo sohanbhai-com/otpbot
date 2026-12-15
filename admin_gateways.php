@@ -16,34 +16,6 @@ if (!isset($_SESSION['admin_logged_in'])) {
 
 $message = "";
 
-// Handle Urontopay Update
-if (isset($_POST['update_urontopay'])) {
-    $old_c = [];
-    $old_row = $pdo->query("SELECT credentials FROM gateways WHERE type = 'auto' AND name = 'Urontopay Auto'")->fetchColumn();
-    if ($old_row) $old_c = json_decode($old_row, true) ?: [];
-    $client_id = trim($_POST['client_id'] ?? '');
-    $secret_key = trim($_POST['secret_key'] ?? '') !== '' ? trim($_POST['secret_key']) : ($old_c['secret_key'] ?? '');
-    $brand_key = trim($_POST['brand_key'] ?? '') !== '' ? trim($_POST['brand_key']) : ($old_c['brand_key'] ?? '');
-    $min_amount = max(0, (float)($_POST['min_amount'] ?? 0));
-    
-    $creds = json_encode([
-        'base_url' => 'https://pay1.urontopay.com',
-        'client_id' => $client_id,
-        'secret_key' => $secret_key,
-        'brand_key' => $brand_key
-    ]);
-    
-    $exists = $pdo->query("SELECT id FROM gateways WHERE type = 'auto' AND name = 'Urontopay Auto'")->fetchColumn();
-    if ($exists) {
-        $stmt = $pdo->prepare("UPDATE gateways SET credentials = ?, min_amount = ? WHERE type = 'auto' AND name = 'Urontopay Auto'");
-    } else {
-        $stmt = $pdo->prepare("INSERT INTO gateways (name, type, credentials, min_amount, max_amount, status) VALUES ('Urontopay Auto', 'auto', ?, ?, 10000.00, 1)");
-    }
-    if ($stmt->execute([$creds, $min_amount])) {
-        $message = "<div class='alert alert-success custom-alert'><i class='bi bi-check-circle-fill me-2'></i> Urontopay Gateway Updated Successfully!</div>";
-    }
-}
-
 // Handle Brand Pay (Gateway Link + Brand Key) Update
 $bp_test = null;
 if (isset($_POST['update_brandpay']) || isset($_POST['test_brandpay'])) {
@@ -109,12 +81,6 @@ if (isset($_GET['toggle_id'])) {
 $bpl = bp_load($pdo);
 $brandpay = $bpl['row'] ?: ['id' => 0, 'status' => 0, 'min_amount' => '10.00'];
 $bp_c = $bpl['c'];
-
-// Fetch Urontopay
-$stmt = $pdo->query("SELECT * FROM gateways WHERE type = 'auto' AND name = 'Urontopay Auto'");
-$urontopay = $stmt->fetch(PDO::FETCH_ASSOC);
-if (!$urontopay) $urontopay = ['id' => 0, 'status' => 0, 'min_amount' => '10.00', 'credentials' => '{}'];
-$u_creds = json_decode($urontopay['credentials'], true);
 
 // Fetch Manual Gateways
 $manual_gateways = $pdo->query("SELECT * FROM gateways WHERE type = 'manual' ORDER BY id DESC")->fetchAll(PDO::FETCH_ASSOC);
@@ -197,44 +163,6 @@ $manual_gateways = $pdo->query("SELECT * FROM gateways WHERE type = 'manual' ORD
     <?= $message ?>
 
     <div class="row">
-        <!-- Urontopay Auto Setup -->
-        <div class="col-xl-6 mb-4">
-            <div class="custom-card border-top border-4 border-success">
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h5 class="fw-bold m-0"><i class="bi bi-robot text-success me-2"></i> Urontopay (Auto)</h5>
-                    <div>
-                        <span class="badge-auto me-2">AUTO</span>
-                        <a href="?toggle_id=<?= $urontopay['id'] ?>&status=<?= $urontopay['status'] ?>" class="text-decoration-none">
-                            <?php if($urontopay['status'] == 1): ?>
-                                <span class="badge-active"><i class="bi bi-check-circle-fill me-1"></i> Active</span>
-                            <?php else: ?>
-                                <span class="badge-inactive"><i class="bi bi-x-circle-fill me-1"></i> Disabled</span>
-                            <?php endif; ?>
-                        </a>
-                    </div>
-                </div>
-                <form method="POST">
-                    <div class="mb-3">
-                        <label class="form-label text-muted small fw-bold">Client ID</label>
-                        <input type="text" name="client_id" class="form-control" value="<?= htmlspecialchars($u_creds['client_id'] ?? '') ?>">
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label text-muted small fw-bold">Secret Key</label>
-                        <input type="password" name="secret_key" class="form-control" value="" autocomplete="new-password" placeholder="<?= !empty($u_creds['secret_key']) ? htmlspecialchars('সেভ করা আছে: ' . mask_secret($u_creds['secret_key'])) : '' ?>">
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label text-muted small fw-bold">Brand Key</label>
-                        <input type="password" name="brand_key" class="form-control" value="" autocomplete="new-password" placeholder="<?= !empty($u_creds['brand_key']) ? htmlspecialchars('সেভ করা আছে: ' . mask_secret($u_creds['brand_key'])) : '' ?>">
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label text-muted small fw-bold">Minimum Deposit (BDT)</label>
-                        <input type="text" name="min_amount" class="form-control" value="<?= $urontopay['min_amount'] ?>">
-                    </div>
-                    <button type="submit" name="update_urontopay" class="btn-success-custom w-100 fw-bold"><i class="bi bi-save2-fill me-1"></i> Update Urontopay</button>
-                </form>
-            </div>
-        </div>
-
         <!-- Brand Pay Auto Setup (বটের মতো) -->
         <div class="col-xl-6 mb-4">
             <div class="custom-card border-top border-4 border-primary">
