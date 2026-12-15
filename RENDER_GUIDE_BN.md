@@ -28,3 +28,8 @@
 - **Render-এর Disk ছাড়া** প্রতিবার Deploy বা রিস্টার্টে `data` মুছে যায়। তাই Disk লাগাতেই হবে (Disk শুধু paid প্ল্যানে পাওয়া যায়)।
 - Disk লাগালে নতুন কোড Deploy করলেও ডাটা থেকে যায়।
 - বিকল্প: Disk অন্য পাথে লাগালে Environment Variable `DATA_DIR` সেই পাথে সেট করুন।
+
+
+## নতুন লিংক
+- অ্যাডমিন: `/admin` লিখলেই `admin_index.php` খুলবে।
+- API: `https://আপনার-সাইট.com/api.php`

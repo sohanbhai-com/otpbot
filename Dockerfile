@@ -5,13 +5,9 @@ RUN a2enmod rewrite headers remoteip \
  && sed -ri 's/AllowOverride None/AllowOverride All/g' /etc/apache2/apache2.conf \
  && printf 'RemoteIPHeader X-Forwarded-For\n' > /etc/apache2/conf-available/remoteip.conf \
  && a2enconf remoteip \
- && printf 'SetEnvIf X-Forwarded-Proto "https" HTTPS=on\nRedirectMatch 302 ^/admin/?$ /admin_index.php\nRedirectMatch 302 ^/admin/([A-Za-z0-9_]+)\\.php$ /admin_$1.php\n' > /etc/apache2/conf-available/flatadmin.conf \
+ && printf 'SetEnvIf X-Forwarded-Proto "https" HTTPS=on\n' > /etc/apache2/conf-available/flatadmin.conf \
  && a2enconf flatadmin \
  && mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
-
-# API: /v2 ও /api/v2 → api_v2.php (ফোল্ডার ছাড়াই, সার্ভার লেভেলে)
-RUN printf 'RewriteEngine On\nRewriteRule ^/(api/)?v2/?$ /api_v2.php [PT,L,QSA]\n' > /etc/apache2/conf-available/flatapi.conf \
- && a2enconf flatapi
 
 COPY . /var/www/html/
 COPY start.sh /usr/local/bin/start.sh
