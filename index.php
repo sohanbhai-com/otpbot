@@ -21,7 +21,7 @@ if (isset($_POST['init_data'])) {
     $u = tg_verify_init_data($_POST['init_data'], $settings['bot_token'], $ip);
     if (!$u) {
         http_response_code(403);
-        exit("fail");
+        exit("fail:" . ($GLOBALS['tg_verify_err'] ?? ''));
     }
     session_regenerate_id(true);
     $tg_id = (string)$u['id'];
@@ -61,7 +61,7 @@ if (!isset($_SESSION['user_chat_id'])) {
                 headers: {"Content-Type": "application/x-www-form-urlencoded"},
                 body: "init_data=" + encodeURIComponent(tg.initData) + "&ref=" + encodeURIComponent(new URLSearchParams(location.search).get("ref") || "")
             }).then(function (r) {
-                if (!r.ok) return fail("যাচাই ব্যর্থ। অ্যাপ বন্ধ করে আবার খুলুন।");
+                if (!r.ok) return r.text().then(function (t) { t = String(t || "").replace(/<[^>]*>/g, "").trim().slice(0, 40); fail("যাচাই ব্যর্থ। অ্যাপ বন্ধ করে আবার খুলুন। [" + r.status + (t ? " " + t : "") + "]"); });
                 if (location.search.indexOf("auth=1") !== -1) return fail("সেশন সেভ হচ্ছে না। মোবাইল Telegram থেকে খুলুন।");
                 location.replace("index.php?auth=1" + location.hash);
             }).catch(function () { fail("নেটওয়ার্ক সমস্যা। আবার চেষ্টা করুন।"); });

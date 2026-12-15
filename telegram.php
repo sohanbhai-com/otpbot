@@ -101,16 +101,18 @@ function app_session_start()
 /** Mini App-এর initData আসল কিনা যাচাই। সফল হলে ইউজার array, নাহলে null */
 function tg_verify_init_data($init_data, $token, &$params = null)
 {
+    $GLOBALS['tg_verify_err'] = '';
     parse_str((string)$init_data, $f);
-    if (empty($f['hash']) || empty($f['user']) || empty($f['auth_date']) || trim((string)$token) === '') return null;
+    if (trim((string)$token) === '') { $GLOBALS['tg_verify_err'] = 'bot_token_empty'; return null; }
+    if (empty($f['hash']) || empty($f['user']) || empty($f['auth_date'])) { $GLOBALS['tg_verify_err'] = 'initdata_missing'; return null; }
     $hash = (string)$f['hash'];
     unset($f['hash']);
     ksort($f);
     $pairs = [];
     foreach ($f as $k => $v) $pairs[] = $k . '=' . $v;
     $secret = hash_hmac('sha256', trim($token), 'WebAppData', true);
-    if (!hash_equals(hash_hmac('sha256', implode("\n", $pairs), $secret), $hash)) return null;
-    if (time() - (int)$f['auth_date'] > 86400) return null;
+    if (!hash_equals(hash_hmac('sha256', implode("\n", $pairs), $secret), $hash)) { $GLOBALS['tg_verify_err'] = 'token_mismatch'; return null; }
+    if (time() - (int)$f['auth_date'] > 86400) { $GLOBALS['tg_verify_err'] = 'expired'; return null; }
     $user = json_decode($f['user'], true);
     $params = $f;   // যাচাইকৃত বাকি ফিল্ড (যেমন start_param)
     return (is_array($user) && !empty($user['id'])) ? $user : null;
