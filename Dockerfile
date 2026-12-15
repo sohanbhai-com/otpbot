@@ -9,6 +9,10 @@ RUN a2enmod rewrite headers remoteip \
  && a2enconf flatadmin \
  && mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 
+# API: /v2 ও /api/v2 → api_v2.php (ফোল্ডার ছাড়াই, সার্ভার লেভেলে)
+RUN printf 'RewriteEngine On\nRewriteRule ^/(api/)?v2/?$ /api_v2.php [PT,L,QSA]\n' > /etc/apache2/conf-available/flatapi.conf \
+ && a2enconf flatapi
+
 COPY . /var/www/html/
 COPY start.sh /usr/local/bin/start.sh
 RUN sed -i 's/\r$//' /usr/local/bin/start.sh \

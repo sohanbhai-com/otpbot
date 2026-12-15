@@ -3,7 +3,7 @@
  * api_v2.php - Reseller / Public API  (https://সাইট/v2  এবং  https://সাইট/api/v2)
  * actions: balance | services | add | status
  */
-require 'config.php';
+require __DIR__ . '/config.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
