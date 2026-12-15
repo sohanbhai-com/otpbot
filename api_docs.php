@@ -72,7 +72,18 @@ $endpoints = [
         'icon'  => 'bi-cart-plus',
         'url'   => $ep . '?key=API_KEY&action=add&service=(service_id)&link=(link)&quantity=(quantity)',
         'params' => [['key', 'আপনার API Key'], ['action', 'add'], ['service', 'Service ID'], ['link', 'অর্ডারের লিংক'], ['quantity', 'অর্ডারের সংখ্যা']],
-        'resp'  => "{\n  \"order\": 23501\n}",
+        'resp'  => "{\n  \"order\": 12345\n}",
+        'note'  => 'অর্ডার সফল হলে এই রেসপন্স আসবে। order = অর্ডারের ইউনিক ID (যেমন: 12345)।',
+        'errors' => [
+            ['Invalid API Key',        'Invalid API key',             'API Key ভুল।'],
+            ['Invalid Service',        'Invalid service',             'Service ID ভুল।'],
+            ['Invalid Link',           'Invalid link',                'লিংক ভুল।'],
+            ['Invalid Quantity',       'Invalid quantity',            'Quantity ভুল।'],
+            ['Insufficient Balance',   'Not enough funds on balance', 'পর্যাপ্ত ব্যালেন্স নেই।'],
+            ['Quantity Below Minimum', 'Quantity less than minimal',  'সর্বনিম্ন পরিমাণের চেয়ে কম।'],
+            ['Quantity Above Maximum', 'Quantity more than maximal',  'সর্বোচ্চ পরিমাণের চেয়ে বেশি।'],
+            ['Invalid Action',         'Invalid action',              'Action সঠিক নয়।'],
+        ],
     ],
     [
         'title' => 'Order Status',
@@ -118,6 +129,8 @@ $endpoints = [
         table.params td { padding:7px 8px; border-bottom:1px solid #f3f5fa; vertical-align:top; }
         table.params td:first-child { font-family:ui-monospace,Menlo,Consolas,monospace; color:#3d6df2; white-space:nowrap; }
         pre.code { background:#18224d; color:#dfe6ff; border-radius:10px; padding:12px; font-size:12px; margin:8px 0 0; overflow-x:auto; white-space:pre; }
+        .err-title { font-size:13px; font-weight:600; color:#18224d; margin:12px 0 0; }
+        .err-note { font-size:12px; color:#8a94ad; margin-top:6px; }
         .ep + .ep { border-top:1px dashed #e6eaf3; margin-top:16px; padding-top:16px; }
     </style>
 </head>
@@ -172,8 +185,19 @@ $endpoints = [
             <?php endforeach; ?>
         </table>
 
-        <div class="lbl">Json Response</div>
+        <div class="lbl"><?= !empty($e['errors']) ? 'Success Response' : 'Json Response' ?></div>
         <pre class="code"><?= htmlspecialchars($e['resp']) ?></pre>
+        <?php if (!empty($e['note'])): ?>
+            <div class="err-note"><?= htmlspecialchars($e['note']) ?></div>
+        <?php endif; ?>
+        <?php if (!empty($e['errors'])): ?>
+            <div class="lbl" style="margin-top:14px;">Error Responses</div>
+            <?php foreach ($e['errors'] as $er): ?>
+                <div class="err-title"><?= htmlspecialchars($er[0]) ?></div>
+                <pre class="code"><?= htmlspecialchars("{\n  \"error\": \"" . $er[1] . "\"\n}") ?></pre>
+                <div class="err-note"><?= htmlspecialchars($er[2]) ?></div>
+            <?php endforeach; ?>
+        <?php endif; ?>
         <?php if (!empty($e['extra'])): ?>
             <pre class="code"><?= htmlspecialchars($e['extra']) ?></pre>
         <?php endif; ?>

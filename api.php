@@ -83,17 +83,20 @@ if ($action === 'add') {
     $link       = trim((string)($req['link'] ?? ''));
     $quantity   = (int)($req['quantity'] ?? 0);
 
-    if ($service_id <= 0) api_err('Incorrect service ID');
+    if ($service_id <= 0) api_err('Invalid service');
     $ss = $pdo->prepare("SELECT * FROM services WHERE api_service_id = ? AND status = 1");
     $ss->execute([$service_id]);
     $service = $ss->fetch(PDO::FETCH_ASSOC);
-    if (!$service) api_err('Incorrect service ID');
+    if (!$service) api_err('Invalid service');
 
-    if (!(strlen($link) >= 3 && strlen($link) <= 500 && !preg_match('/[\x00-\x1F\x7F\s]/', $link))) api_err('Incorrect link');
-    if ($quantity <= 0 || $quantity < (int)$service['min_qty'] || $quantity > (int)$service['max_qty']) api_err('Incorrect quantity');
+    if (!(strlen($link) >= 3 && strlen($link) <= 500 && !preg_match('/[\x00-\x1F\x7F\s]/', $link))) api_err('Invalid link');
+
+    if ($quantity <= 0) api_err('Invalid quantity');
+    if ($quantity < (int)$service['min_qty']) api_err('Quantity less than minimal');
+    if ($quantity > (int)$service['max_qty']) api_err('Quantity more than maximal');
 
     $charge = round(($service['sell_price'] / 1000) * $quantity, 2);
-    if ($charge <= 0) api_err('Incorrect quantity');
+    if ($charge <= 0) api_err('Invalid quantity');
 
     $settings = $pdo->query("SELECT smm_api_key, smm_api_url FROM settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
     if (!$settings || empty($settings['smm_api_key'])) api_err('Service unavailable');
@@ -173,4 +176,4 @@ if ($action === 'status') {
     ]);
 }
 
-api_err('Incorrect action');
+api_err('Invalid action');
