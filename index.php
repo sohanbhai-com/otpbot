@@ -504,6 +504,45 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
         .input-group .form-control {
             border-radius: 0 14px 14px 0 !important;
         }
+
+        /* ---------- Order page refinements ---------- */
+        body { background:#f3f5fa; color:#26304f; -webkit-font-smoothing:antialiased; }
+        .wallet-card { border-radius:0 0 22px 22px; background:#18224d; box-shadow:0 6px 18px rgba(24,34,77,.14); }
+        .wallet-card::after { display:none; }
+        .balance-amount { font-size:30px; letter-spacing:-.3px; }
+        .premium-tag { background:rgba(255,255,255,.1); color:#e7ecff; border:1px solid rgba(255,255,255,.18); }
+
+        .notice-bar { border-radius:12px; box-shadow:none; border:1px solid #e6eaf3; border-left:3px solid #f2b01e; }
+
+        .section-title { font-size:15px; letter-spacing:.1px; }
+        .category-grid { gap:10px; }
+        .cat-card { border-radius:12px; border:1px solid #e6eaf3; box-shadow:none; min-height:80px; padding:12px 8px; }
+        .cat-card:hover { transform:none; box-shadow:0 2px 8px rgba(24,34,77,.07); }
+        .cat-card.active { border-color:#3d6df2; background:#eef3ff; transform:none; box-shadow:none; }
+        .cat-card.active span { color:#3d6df2; }
+        .cat-card span { color:#5a6685; }
+
+        .form-card { border-radius:16px; border:1px solid #e6eaf3; box-shadow:0 1px 3px rgba(24,34,77,.05); padding:20px 18px; }
+        .form-label { color:#6b7794; font-size:12.5px; font-weight:500; letter-spacing:.2px; }
+        .form-control, .form-select { border-radius:10px; padding:12px 14px; border:1px solid #dde3ef; background:#fafbfe; font-size:14px; }
+        .form-control:focus, .form-select:focus { border-color:#3d6df2; background:#fff; box-shadow:0 0 0 3px rgba(61,109,242,.12) !important; }
+        .input-group-text { border-radius:10px 0 0 10px; border-color:#dde3ef; background:#f1f4fa; }
+
+        .service-details-box { background:#fff; border:1px solid #e6eaf3; border-radius:12px; padding:0; overflow:hidden; font-size:12px; }
+        .sd-grid { display:grid; grid-template-columns:1fr 1fr; }
+        .sd-cell { padding:10px 14px; display:flex; flex-direction:column; gap:2px; border-bottom:1px solid #eef1f7; }
+        .sd-cell:nth-child(odd) { border-right:1px solid #eef1f7; }
+        .sd-cell:nth-last-child(-n+2) { border-bottom:0; }
+        .sd-k { font-size:11px; color:#8a94ad; text-transform:uppercase; letter-spacing:.5px; }
+        .sd-v { font-size:14px; font-weight:600; color:#26304f; }
+        .sd-accent { color:#3d6df2; }
+
+        .price-display { background:#f3f6ff; border:1px solid #dfe7fb; border-radius:12px; padding:12px; }
+        .price-display small { color:#6b7794; }
+        .price-display h3 { font-size:24px; color:#18224d; }
+
+        .btn-premium { background:#3d6df2; border-radius:10px; padding:14px; font-size:15px; font-weight:600; box-shadow:0 3px 10px rgba(61,109,242,.28); }
+        .btn-premium:hover { background:#3261e6; }
     </style>
 </head>
 <body>
@@ -582,16 +621,23 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
         </div>
 
         <div id="service_desc" class="service-details-box d-none">
-            <div class="row text-center">
-                <div class="col-6 border-end">
-                    Rate per 1000<br><b style="color:#0072ff;">৳ <span id="s_price">0</span></b>
+            <div class="sd-grid">
+                <div class="sd-cell">
+                    <span class="sd-k">Service ID</span>
+                    <span class="sd-v">#<span id="s_id">0</span></span>
                 </div>
-                <div class="col-6">
-                    Min - Max<br><b><span id="s_min">0</span> - <span id="s_max">0</span></b>
+                <div class="sd-cell">
+                    <span class="sd-k">Rate / 1000</span>
+                    <span class="sd-v sd-accent">৳ <span id="s_price">0</span></span>
                 </div>
-            </div>
-            <div id="s_time_row" class="text-center mt-2 pt-2 border-top d-none">
-                Average Time<br><b><span id="s_time"></span></b>
+                <div class="sd-cell">
+                    <span class="sd-k">Min - Max</span>
+                    <span class="sd-v"><span id="s_min">0</span> - <span id="s_max">0</span></span>
+                </div>
+                <div class="sd-cell" id="s_time_row">
+                    <span class="sd-k">Average Time</span>
+                    <span class="sd-v" id="s_time">-</span>
+                </div>
             </div>
         </div>
 
@@ -671,7 +717,7 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
         allServices.forEach(s => {
             if (s.category_id == catId) {
                 hasServices = true;
-                serviceSelect.innerHTML += `<option value="${s.id}" data-price="${s.sell_price}" data-min="${s.min_qty}" data-max="${s.max_qty}" data-time="${avgTimeText(s)}">${s.name}</option>`;
+                serviceSelect.innerHTML += `<option value="${s.id}" data-price="${s.sell_price}" data-min="${s.min_qty}" data-max="${s.max_qty}" data-time="${avgTimeText(s)}" data-sid="${s.id}">#${s.id} · ${s.name}</option>`;
             }
         });
         
@@ -689,9 +735,8 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
             document.getElementById("s_price").innerText = parseFloat(option.getAttribute("data-price")).toFixed(4);
             document.getElementById("s_min").innerText = option.getAttribute("data-min");
             document.getElementById("s_max").innerText = option.getAttribute("data-max");
-            const t = option.getAttribute("data-time") || "";
-            document.getElementById("s_time").innerText = t;
-            document.getElementById("s_time_row").classList.toggle("d-none", t === "");
+            document.getElementById("s_id").innerText = option.getAttribute("data-sid");
+            document.getElementById("s_time").innerText = option.getAttribute("data-time") || "-";
             document.getElementById("service_desc").classList.remove("d-none");
         } else {
             document.getElementById("service_desc").classList.add("d-none");

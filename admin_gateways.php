@@ -205,13 +205,7 @@ $manual_gateways = $pdo->query("SELECT * FROM gateways WHERE type = 'manual' ORD
                             <input type="text" name="min_amount" class="form-control" value="<?= htmlspecialchars((string)$brandpay['min_amount']) ?>">
                         </div>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label text-muted small fw-bold">গেটওয়ে verify উত্তর না দিলে রিডাইরেক্টকে পেমেন্ট ধরবে? <span class="fw-normal">(বটের মতো)</span></label>
-                        <select name="trust_redirect" class="form-select" style="border-radius:12px;padding:12px;">
-                            <option value="1" <?= ($bp_c['trust_redirect'] ?? '1') !== '0' ? 'selected' : '' ?>>হ্যাঁ (টপআপের মতো)</option>
-                            <option value="0" <?= ($bp_c['trust_redirect'] ?? '1') === '0' ? 'selected' : '' ?>>না (শুধু verify হলেই)</option>
-                        </select>
-                    </div>
+                    <input type="hidden" name="trust_redirect" value="1">
                     <div class="d-flex gap-2">
                         <button type="submit" name="update_brandpay" class="btn-success-custom flex-fill fw-bold"><i class="bi bi-save2-fill me-1"></i> Save Brand Pay</button>
                         <button type="submit" name="test_brandpay" class="btn btn-outline-primary fw-bold" style="border-radius:12px"><i class="bi bi-activity me-1"></i> Save & Test</button>
