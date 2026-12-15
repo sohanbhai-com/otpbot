@@ -167,8 +167,8 @@ if (isset($_POST['place_order'])) {
 // Fetch Categories & Services
 $categories = $pdo->query("SELECT * FROM categories WHERE status = 1")->fetchAll(PDO::FETCH_ASSOC);
 $services = $pdo->query("SELECT * FROM services WHERE status = 1")->fetchAll(PDO::FETCH_ASSOC);
-// প্রোভাইডারের কস্ট প্রাইস ও API সার্ভিস আইডি ব্রাউজারে পাঠানো হয় না
-foreach ($services as $__i => $__s) { unset($services[$__i]['api_price'], $services[$__i]['api_service_id']); }
+// প্রোভাইডারের কস্ট প্রাইস ব্রাউজারে পাঠানো হয় না (সার্ভিস আইডি দেখানো হয়)
+foreach ($services as $__i => $__s) { unset($services[$__i]['api_price']); }
 $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 ?>
 <!DOCTYPE html>
@@ -703,9 +703,8 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
 
     function avgTimeText(s) {
         const v = parseInt(s.avg_time_value) || 0;
-        if (v <= 0) return '';
         const u = ['minutes','hours','days'].includes(s.avg_time_unit) ? s.avg_time_unit : 'minutes';
-        return v + ' ' + u;
+        return (v > 0 ? v + ' ' + u + ' ' : '') + 'Recent orders';
     }
 
     function loadServices(catId) {
@@ -717,7 +716,7 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
         allServices.forEach(s => {
             if (s.category_id == catId) {
                 hasServices = true;
-                serviceSelect.innerHTML += `<option value="${s.id}" data-price="${s.sell_price}" data-min="${s.min_qty}" data-max="${s.max_qty}" data-time="${avgTimeText(s)}" data-sid="${s.id}">#${s.id} · ${s.name}</option>`;
+                serviceSelect.innerHTML += `<option value="${s.id}" data-price="${s.sell_price}" data-min="${s.min_qty}" data-max="${s.max_qty}" data-time="${avgTimeText(s)}" data-sid="${s.api_service_id}">#${s.api_service_id} · ${s.name}</option>`;
             }
         });
         
@@ -736,7 +735,7 @@ $services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AM
             document.getElementById("s_min").innerText = option.getAttribute("data-min");
             document.getElementById("s_max").innerText = option.getAttribute("data-max");
             document.getElementById("s_id").innerText = option.getAttribute("data-sid");
-            document.getElementById("s_time").innerText = option.getAttribute("data-time") || "-";
+            document.getElementById("s_time").innerText = option.getAttribute("data-time") || "Recent orders";
             document.getElementById("service_desc").classList.remove("d-none");
         } else {
             document.getElementById("service_desc").classList.add("d-none");

@@ -663,7 +663,7 @@ class FileDB
                 'id' => ['int', null], 'chat_id' => ['str', null], 'username' => ['str', null],
                 'first_name' => ['str', null], 'balance' => ['d2', '0.00'], 'total_spent' => ['d2', '0.00'],
                 'refer_by' => ['str', null], 'is_banned' => ['int', 0], 'joined_at' => ['str', '__NOW__'],
-                'ref_pending' => ['str', null], 'ref_paid' => ['int', 0],
+                'ref_pending' => ['str', null], 'ref_paid' => ['int', 0], 'api_key' => ['str', null],
             ],
         ],
         'categories' => [
@@ -687,6 +687,7 @@ class FileDB
                 'id' => ['int', null], 'user_id' => ['int', 0], 'api_order_id' => ['str', null],
                 'service_id' => ['int', 0], 'link' => ['str', ''], 'quantity' => ['int', 0],
                 'charge' => ['d2', '0.00'], 'status' => ['str', 'Pending'], 'created_at' => ['str', '__NOW__'],
+                'start_count' => ['str', '0'], 'remains' => ['str', '0'],
             ],
         ],
         'deposits' => [
