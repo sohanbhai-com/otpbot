@@ -1,570 +1,714 @@
 <?php
-// একটাই ফাংশন (index.php) সব রুট চালায়, তাই সবাই একই /tmp ডেটা দেখে
-$__r = $_GET['r'] ?? '';
-if ($__r === 'admin')   { require __DIR__ . '/admin.php';   exit; }
-if ($__r === 'install') { require __DIR__ . '/install.php'; exit; }
-if ($__r === 'fix')     { require __DIR__ . '/fix.php';     exit; }
+// index.php - Premium SMM Mini App (BDT Edition) - Fixed Category Grid
+require 'config.php';
+app_session_start();
 
-// index.php
-error_reporting(0);
-require_once __DIR__ . '/store.php';
-if (!is_installed()) die("System not installed.");
-
-function get_setting($key) {
-    return setting_get($key);
+if (!isset($is_installed) || !$is_installed) {
+    header("Location: admin_install.php");
+    exit;
 }
 
-function tg($method, $data) {
-    $ch = curl_init("https://api.telegram.org/bot" . get_setting('bot_token') . "/$method");
-    curl_setopt($ch, CURLOPT_POST, 1);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    return json_decode(curl_exec($ch), true);
-}
+// Fetch Settings
+$stmt = $pdo->query("SELECT * FROM settings WHERE id = 1");
+$settings = $stmt->fetch(PDO::FETCH_ASSOC);
 
-// ==========================================
-// 1. BROWSER REDIRECT HANDLERS (SUCCESS/CANCEL)
-// ==========================================
-if (isset($_GET['success']) && isset($_GET['transactionId']) && isset($_GET['trx_id'])) {
-    $np_trx = $_GET['transactionId'];
-    $our_trx = $_GET['trx_id'];
-    $bot_usr = get_setting('bot_username') ?: 'OurStore';
-    
-    // Auto Verify via NagorikPay API
-    $base_api = rtrim(get_setting('nagorik_url'), '/');
-    $base_api = str_replace(['/payment/create', '/payment/verify'], '', $base_api);
-    $verify_url = $base_api . '/payment/verify';
+// পুরোনো demo সেশন বাতিল
+if (($_SESSION['user_chat_id'] ?? '') === 'demo_user') unset($_SESSION['user_chat_id']);
 
-    $req = json_encode(['transaction_id' => $np_trx]);
-    $ch = curl_init($verify_url);
-    curl_setopt($ch, CURLOPT_POST, 1);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $req);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, [
-        'API-KEY: ' . trim(get_setting('nagorik_key')), 
-        'Content-Type: application/json'
-    ]);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-    $res = json_decode(curl_exec($ch), true);
-    curl_close($ch);
-
-    if(isset($res['status']) && strtoupper($res['status']) === 'COMPLETED') {
-        db_update('orders', function($o) use ($our_trx) { return $o['trx_id'] === $our_trx; }, ['status' => 'completed']);
-        echo "<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1.0'><title>Payment Successful</title>
-        <style>
-            body { margin:0; padding:0; background: #0f172a; color: #fff; font-family: 'Segoe UI', sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }
-            .glass { background: rgba(255, 255, 255, 0.03); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 20px; padding: 40px 30px; text-align: center; box-shadow: 0 10px 40px rgba(0, 255, 128, 0.15); max-width: 400px; width: 90%; }
-            .icon { font-size: 65px; text-shadow: 0 0 25px #00e676; margin-bottom: 20px; }
-            h1 { color: #00e676; font-size: 24px; margin: 0 0 10px; font-weight: 600; letter-spacing: 0.5px; text-shadow: 0 0 10px rgba(0,230,118,0.3); }
-            p { color: #94a3b8; font-size: 15px; line-height: 1.6; margin-bottom: 30px; }
-            .btn { display: inline-block; padding: 14px 30px; background: linear-gradient(135deg, #00e676, #00b0ff); color: #000; text-decoration: none; font-weight: 700; border-radius: 50px; box-shadow: 0 0 20px rgba(0, 230, 118, 0.4); transition: all 0.3s ease; font-size: 16px; }
-            .btn:hover { box-shadow: 0 0 30px rgba(0, 230, 118, 0.6); transform: translateY(-3px); }
-        </style>
-        <script>setTimeout(function(){ window.location.href = 'tg://resolve?domain={$bot_usr}'; }, 4000);</script>
-        </head><body>
-        <div class='glass'>
-            <div class='icon'>✅</div>
-            <h1>পেমেন্ট সফল হয়েছে!</h1>
-            <p>আপনাকে ৪ সেকেন্ডের মধ্যে স্বয়ংক্রিয়ভাবে টেলিগ্রাম বটে ফিরিয়ে নিয়ে যাওয়া হচ্ছে। দয়া করে অপেক্ষা করুন...</p>
-            <a href='tg://resolve?domain={$bot_usr}' class='btn'>বটে ফিরে যান</a>
-        </div></body></html>";
-    } else {
-        echo "<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1.0'><title>Payment Failed</title>
-        <style>
-            body { margin:0; padding:0; background: #0f172a; color: #fff; font-family: 'Segoe UI', sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }
-            .glass { background: rgba(255, 255, 255, 0.03); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 20px; padding: 40px 30px; text-align: center; box-shadow: 0 10px 40px rgba(255, 0, 85, 0.15); max-width: 400px; width: 90%; }
-            .icon { font-size: 65px; text-shadow: 0 0 25px #ff0055; margin-bottom: 20px; }
-            h1 { color: #ff0055; font-size: 24px; margin: 0 0 10px; font-weight: 600; text-shadow: 0 0 10px rgba(255,0,85,0.3); }
-            p { color: #94a3b8; font-size: 15px; line-height: 1.6; }
-        </style>
-        </head><body>
-        <div class='glass'>
-            <div class='icon'>❌</div>
-            <h1>পেমেন্ট সম্পন্ন হয়নি</h1>
-            <p>আপনার পেমেন্টটি এখনো পেন্ডিং আছে বা ব্যর্থ হয়েছে। দয়া করে বটে ফিরে যান।</p>
-        </div></body></html>";
+// Telegram Mini App যাচাই (initData সার্ভারে ভেরিফাই করা হয়)
+if (isset($_POST['init_data'])) {
+    $ip = null;
+    $u = tg_verify_init_data($_POST['init_data'], $settings['bot_token'], $ip);
+    if (!$u) {
+        http_response_code(403);
+        exit("fail");
     }
-    exit;
+    session_regenerate_id(true);
+    $tg_id = (string)$u['id'];
+    $_SESSION['user_chat_id'] = $tg_id;
+    $first = (string)($u['first_name'] ?? 'User');
+    $uname = (string)($u['username'] ?? '');
+
+    // রেফার আইডি: initData-র সাইন করা start_param (t.me/বট?startapp=ID) সবচেয়ে নির্ভরযোগ্য, না থাকলে ?ref=
+    $ref_raw = (string)($ip['start_param'] ?? '');
+    if (ref_parse($ref_raw) === null) $ref_raw = (string)($_POST['ref'] ?? '');
+
+    // নতুন ইউজার হলে তৈরি হবে এবং রেফার ref_pending এ জমা থাকবে (বোনাস Force Join পার হওয়ার পর)
+    register_user($pdo, $tg_id, $uname, $first, $ref_raw);
+    $pdo->prepare("UPDATE users SET first_name = ?, username = ? WHERE chat_id = ?")
+        ->execute([$first, $uname !== '' ? $uname : null, $tg_id]);
+    exit("success");
 }
 
-if (isset($_GET['cancel'])) {
-    $bot_usr = get_setting('bot_username') ?: 'OurStore';
-    echo "<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1.0'><title>Payment Cancelled</title>
-    <style>
-        body { margin:0; padding:0; background: #0f172a; color: #fff; font-family: 'Segoe UI', sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }
-        .glass { background: rgba(255, 255, 255, 0.03); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 20px; padding: 40px 30px; text-align: center; box-shadow: 0 10px 40px rgba(255, 85, 0, 0.15); max-width: 400px; width: 90%; }
-        .icon { font-size: 65px; text-shadow: 0 0 25px #ff5500; margin-bottom: 20px; }
-        h1 { color: #ff5500; font-size: 24px; margin: 0 0 10px; font-weight: 600; text-shadow: 0 0 10px rgba(255,85,0,0.3); }
-        p { color: #94a3b8; font-size: 15px; line-height: 1.6; margin-bottom: 30px; }
-        .btn { display: inline-block; padding: 14px 30px; background: linear-gradient(135deg, #ff5500, #ffaa00); color: #000; text-decoration: none; font-weight: 700; border-radius: 50px; box-shadow: 0 0 20px rgba(255, 85, 0, 0.4); transition: all 0.3s ease; font-size: 16px; }
-    </style>
-    </head><body>
-    <div class='glass'>
-        <div class='icon'>⚠️</div>
-        <h1>পেমেন্ট বাতিল করা হয়েছে</h1>
-        <p>আপনি পেমেন্ট প্রক্রিয়াটি বাতিল করেছেন।</p>
-        <a href='tg://resolve?domain={$bot_usr}' class='btn'>বটে ফিরে যান</a>
-    </div></body></html>";
-    exit;
-}
-
-// ==========================================
-// 2. WEBHOOK: BACKGROUND AUTO DELIVERY
-// ==========================================
-if (isset($_GET['ng_webhook'])) {
-    $input = json_decode(file_get_contents("php://input"), true);
-    $trx_id = $_GET['trx_id'] ?? ($input['metadata']['trx_id'] ?? null);
-    
-    if($trx_id && isset($input['status']) && strtoupper($input['status']) == 'COMPLETED') {
-        // pending -> completed একটি লকের ভেতরে করা হয়, তাই webhook দুইবার এলেও ফাইল একবারই যাবে
-        $order = null;
-        db_mutate('orders', function (&$d) use ($trx_id, &$order) {
-            foreach ($d['rows'] as &$r) {
-                if ($r['trx_id'] === $trx_id && $r['status'] === 'pending') {
-                    $r['status'] = 'completed';
-                    $order = $r;
-                    break;
-                }
-            }
-        });
-        
-        if($order) {
-            $product = db_find('products', 'id', $order['product_id']);
-            $file_url = asset_url($product['file_path']);
-            
-            $msg = "✅ <b>সম্মানিত গ্রাহক, আপনার পেমেন্টটি সফলভাবে গ্রহণ করা হয়েছে!</b>\n\n🛍 <b>প্রোডাক্টের নাম:</b> {$product['name']}\n\n<i>আপনার ফাইলটি নিচে প্রদান করা হলো। আমাদের সেবা গ্রহণ করার জন্য আপনাকে অসংখ্য ধন্যবাদ।</i>";
-            tg('sendMessage', ['chat_id' => $order['user_id'], 'text' => $msg, 'parse_mode' => 'HTML']);
-            tg('sendDocument', ['chat_id' => $order['user_id'], 'document' => $file_url]);
+// If session is not set, load JS to authenticate
+if (!isset($_SESSION['user_chat_id'])) {
+    echo '<!DOCTYPE html><html><head><meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    </head><body style="font-family:sans-serif;text-align:center;color:#2b3674;background:#f4f7fe;padding-top:40vh;">
+    <h3 id="s">Connecting...</h3>
+    <script>
+        var tg = window.Telegram && window.Telegram.WebApp;
+        var box = document.getElementById("s");
+        function fail(m) { box.textContent = m; }
+        if (!tg || !tg.initData) {
+            fail("অ্যাপটি Telegram বটের Open App বাটন থেকে চালু করুন।");
+        } else {
+            tg.expand();
+            fetch("index.php", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {"Content-Type": "application/x-www-form-urlencoded"},
+                body: "init_data=" + encodeURIComponent(tg.initData) + "&ref=" + encodeURIComponent(new URLSearchParams(location.search).get("ref") || "")
+            }).then(function (r) {
+                if (!r.ok) return fail("যাচাই ব্যর্থ। অ্যাপ বন্ধ করে আবার খুলুন।");
+                if (location.search.indexOf("auth=1") !== -1) return fail("সেশন সেভ হচ্ছে না। মোবাইল Telegram থেকে খুলুন।");
+                location.replace("index.php?auth=1" + location.hash);
+            }).catch(function () { fail("নেটওয়ার্ক সমস্যা। আবার চেষ্টা করুন।"); });
         }
-    }
-    die('OK');
+    </script>
+    </body></html>';
+    exit;
 }
 
-// ==========================================
-// 3. TELEGRAM BOT CORE UPDATES
-// ==========================================
-$update = json_decode(file_get_contents("php://input"), true);
-if (!$update) exit;
+$chat_id = $_SESSION['user_chat_id'];
 
-$chat_id = $update['message']['chat']['id'] ?? $update['callback_query']['message']['chat']['id'];
-$text = $update['message']['text'] ?? '';
-$callback = $update['callback_query']['data'] ?? '';
-$from = $update['message']['from'] ?? $update['callback_query']['from'];
-$message_id = $update['callback_query']['message']['message_id'] ?? null;
+// Fetch User Data
+$stmt = $pdo->prepare("SELECT * FROM users WHERE chat_id = ?");
+$stmt->execute([$chat_id]);
+$user = $stmt->fetch(PDO::FETCH_ASSOC);
 
-$bot_username = get_setting('bot_username') ?: 'OurStore';
-$first_name = htmlspecialchars($from['first_name'] ?? 'User');
-
-$user = db_find('users', 'telegram_id', $chat_id);
-
+// Auto-register instead of showing "User not found"
 if (!$user) {
-    $ref_db_id = null;
-    $referrer_chat_id = null;
-    if(strpos($text, '/start ref_') === 0) {
-        $referrer_chat_id = str_replace('/start ref_', '', $text);
-        $ref_user = db_find('users', 'telegram_id', $referrer_chat_id);
-        if($ref_user) $ref_db_id = $ref_user['id'];
-    }
+    unset($_SESSION['user_chat_id'], $_SESSION['join_key']);
+    header('Location: index.php');
+    exit;
+}
+if (!$user) die("<div style='text-align:center; color:#ff4d4f; padding:50px; font-family:sans-serif;'><h3>Something went wrong.</h3><p>Please reload the page.</p></div>");
+if ($user['is_banned'] == 1) die("<div style='text-align:center; color:#ff4d4f; padding:50px; font-family:sans-serif;'><h3>Access Denied.</h3><p>Your account is banned.</p></div>");
+
+require_join($pdo, $chat_id);
+
+// ✅ Force Join পার হয়েছে: রেফার থাকলে এখন চালু হবে (একবারই) এবং স্বাগত পপআপ দেখাবে
+$ref_popup = null;
+$act = ref_activate($pdo, $user);
+if ($act) {
+    $ref_popup = ['type' => 'welcome', 'text' => ref_text_welcome($act['name'])];
+}
+
+$message = "";
+
+// Handle Order Placement
+if (isset($_POST['place_order'])) {
+    $service_id = (int)($_POST['service_id'] ?? 0);
+    $link = trim((string)($_POST['link'] ?? ''));
+    $quantity = (int)($_POST['quantity'] ?? 0);
+    $link_ok = strlen($link) >= 3 && strlen($link) <= 500 && !preg_match('/[\x00-\x1F\x7F\s]/', $link);
     
-    list($user_db_id, $is_new_user) = db_insert_unique('users', 'telegram_id', $chat_id, [
-        'telegram_id' => (string)$chat_id,
-        'username' => $from['username'] ?? '',
-        'first_name' => $from['first_name'] ?? '',
-        'coins' => 0,
-        'referrer_id' => $ref_db_id,
-        'created_at' => date('Y-m-d H:i:s')
-    ]);
-    $user = ['id' => $user_db_id, 'coins' => 0];
-    if (!$is_new_user) { $user = db_find('users', 'telegram_id', $chat_id); $ref_db_id = null; }
-
-    if ($ref_db_id && $referrer_chat_id) {
-        $reward = (int)get_setting('ref_reward');
-        db_update('users', function($u) use ($ref_db_id) { return $u['id'] == $ref_db_id; }, function($u) use ($reward) { return ['coins' => (int)$u['coins'] + $reward]; });
-        db_insert('referrals', ['user_id' => $ref_db_id, 'referred_id' => $user_db_id, 'reward' => $reward, 'created_at' => date('Y-m-d H:i:s')]);
-        $ref_msg = "🎉 <b>অভিনন্দন!</b>\nআপনার রেফারেল লিংক ব্যবহার করে <b>$first_name</b> জয়েন করেছেন। আপনি <b>$reward কয়েন</b> বোনাস অর্জন করেছেন!";
-        tg('sendMessage', ['chat_id' => $referrer_chat_id, 'text' => $ref_msg, 'parse_mode' => 'HTML']);
-    }
-}
-
-// MAIN MENU KEYBOARD
-$reply_keyboard = ['keyboard' => [
-    [['text' => '🛍 প্রোডাক্ট ব্রাউজ করুন'], ['text' => '💰 আমার ওয়ালেট']],
-    [['text' => '📦 আমার অর্ডারসমূহ'], ['text' => '🎁 রেফারেল ও বোনাস']],
-    [['text' => '🎧 সাপোর্ট চ্যাট']]
-], 'resize_keyboard' => true, 'persistent' => true];
-
-if ($text == '/myid') {
-    tg('sendMessage', ['chat_id' => $chat_id, 'text' => "আপনার Telegram ID: <code>{$from['id']}</code>", 'parse_mode' => 'HTML']);
-    exit;
-}
-
-if ($text == '/start' || $text == '/menu') {
-    $welcome = "আসসালামু আলাইকুম, <b>$first_name</b>।\n<b>@$bot_username</b>-এ আপনাকে স্বাগতম।\n\nআমাদের স্টোর থেকে আপনার প্রয়োজনীয় ডিজিটাল প্রোডাক্টগুলো খুব সহজেই ক্রয় করতে পারবেন। পেমেন্ট সম্পন্ন হওয়ার সাথে সাথেই অটোমেটিক ডেলিভারি সিস্টেমের মাধ্যমে আপনার প্রোডাক্টটি পেয়ে যাবেন।\n\nঅনুগ্রহ করে নিচের মেনু থেকে আপনার প্রয়োজনীয় অপশনটি নির্বাচন করুন অথবা সরাসরি কোনো প্রশ্ন থাকলে মেসেজ করুন:";
-    tg('sendMessage', ['chat_id' => $chat_id, 'text' => $welcome, 'parse_mode' => 'HTML', 'reply_markup' => $reply_keyboard]);
-    exit;
-}
-
-if ($text == '🛍 প্রোডাক্ট ব্রাউজ করুন') {
-    $kb = [];
-    foreach(db_where('categories', function($c) { return $c['status'] == 1; }) as $c) $kb[] = [['text' => '📁 ' . $c['name'], 'callback_data' => 'cat_'.$c['id']]];
-    tg('sendMessage', ['chat_id' => $chat_id, 'text' => "<b>আমাদের ক্যাটাগরিসমূহ:</b>\nঅনুগ্রহ করে আপনার কাঙ্ক্ষিত ক্যাটাগরি নির্বাচন করুন:", 'parse_mode' => 'HTML', 'reply_markup' => ['inline_keyboard' => $kb]]);
-    exit;
-}
-
-if ($text == '💰 আমার ওয়ালেট') {
-    $msg = "💰 <b>আপনার ওয়ালেট প্রোফাইল</b>\n\nআপনার বর্তমান ব্যালেন্স: <b>{$user['coins']} Coins</b>\n\n<i>যেকোনো সহায়তার জন্য আমাদের সাপোর্ট সেন্টারে যোগাযোগ করতে পারেন।</i>";
-    tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $reply_keyboard]);
-    exit;
-}
-
-if ($text == '📦 আমার অর্ডারসমূহ') {
-    $orders = array_slice(array_reverse(db_where('orders', function($o) use ($chat_id) { return (string)$o['user_id'] === (string)$chat_id; })), 0, 5);
+    $s_stmt = $pdo->prepare("SELECT * FROM services WHERE id = ? AND status = 1");
+    $s_stmt->execute([$service_id]);
+    $service = $s_stmt->fetch(PDO::FETCH_ASSOC);
     
-    if(!$orders) {
-        $msg = "📦 <b>আপনার কোনো পূর্ববর্তী অর্ডার পাওয়া যায়নি।</b>";
-    } else {
-        $msg = "📦 <b>আপনার সর্বশেষ ৫টি অর্ডারের তালিকা:</b>\n\n";
-        foreach($orders as $o) {
-            $o_prod = db_find('products', 'id', $o['product_id']);
-            $p_name = $o_prod ? $o_prod['name'] : 'Unknown Product';
-            $status_map = ['completed' => '✅ সম্পন্ন হয়েছে', 'review' => '🔎 যাচাই চলছে', 'rejected' => '❌ বাতিল', 'awaiting_trx' => '✍️ TrxID এর অপেক্ষায়'];
-            $status = $status_map[$o['status']] ?? '⏳ পেন্ডিং অবস্থায় আছে';
-            $msg .= "🔹 <b>{$p_name}</b>\nপেমেন্ট মেথড: " . strtoupper($o['method']) . " | স্ট্যাটাস: $status\n\n";
-        }
-    }
-    tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $reply_keyboard]);
-    exit;
-}
+    if (!$link_ok) {
+        $message = "<div class='alert alert-warning custom-alert'><i class='bi bi-info-circle-fill me-2'></i> সঠিক লিংক দিন (ফাঁকা স্পেস ছাড়া, সর্বোচ্চ ৫০০ অক্ষর)।</div>";
+    } elseif ($service) {
+        if ($quantity > 0 && $quantity >= $service['min_qty'] && $quantity <= $service['max_qty']) {
+            $charge = round(($service['sell_price'] / 1000) * $quantity, 2);
 
-if ($text == '🎁 রেফারেল ও বোনাস') {
-    $ref_link = "https://t.me/" . $bot_username . "?start=ref_" . $chat_id;
-    $msg = "🎁 <b>রেফারেল ও রিওয়ার্ড প্রোগ্রাম</b>\n\nআপনার বন্ধুদের আমন্ত্রণ জানান এবং প্রতিটি সফল রেফারেলের জন্য অর্জন করুন <b>" . get_setting('ref_reward') . " কয়েন!</b>\n\n<b>আপনার ইউনিক রেফারেল লিংক:</b>\n<code>$ref_link</code>";
-    tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $reply_keyboard]);
-    exit;
-}
+            // ব্যালেন্স কাটা একটি অ্যাটমিক আপডেটে (প্যারালাল রিকোয়েস্টে ডাবল-স্পেন্ড হবে না)
+            $ded = $pdo->prepare("UPDATE users SET balance = balance - ?, total_spent = total_spent + ? WHERE id = ? AND balance >= ?");
+            $ded->execute([$charge, $charge, $user['id'], $charge]);
 
-if ($text == '🎧 সাপোর্ট চ্যাট') {
-    $msg = "🎧 <b>সাপোর্ট সেন্টার</b>\n\nযেকোনো বিষয়ে সহায়তা পেতে সরাসরি এখানে আপনার মেসেজটি টাইপ করুন। আমি ইয়াসমিন, আপনার সেবায় নিয়োজিত আছি।";
-    tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $reply_keyboard]);
-    exit;
-}
+            if ($charge > 0 && $ded->rowCount() > 0) {
+                $new_balance = $user['balance'] - $charge;
 
-// ==========================================
-// 4. INLINE BUTTON HANDLERS
-// ==========================================
-if ($callback) {
-    tg('answerCallbackQuery', ['callback_query_id' => $update['callback_query']['id']]);
-    
-    if (strpos($callback, 'cat_') === 0) {
-        $cid = explode('_', $callback)[1];
-        $kb = [];
-        foreach(db_where('products', function($p) use ($cid) { return (string)$p['category_id'] === (string)$cid && $p['status'] == 1; }) as $p) $kb[] = [['text' => '📦 ' . $p['name'] . " - ৳" . $p['price'], 'callback_data' => 'prod_'.$p['id']]];
-        tg('editMessageText', ['chat_id' => $chat_id, 'message_id' => $message_id, 'text' => "<b>অ্যাভেইলেবল প্রোডাক্টসমূহ:</b>\nবিস্তারিত দেখতে নির্দিষ্ট প্রোডাক্ট নির্বাচন করুন:", 'parse_mode' => 'HTML', 'reply_markup' => ['inline_keyboard' => $kb]]);
-    }
-    
-    elseif (strpos($callback, 'prod_') === 0) {
-        $pid = explode('_', $callback)[1];
-        $p = db_find('products', 'id', $pid);
-        if (!$p) exit;
-        
-        $msg = "🌟 <b>{$p['name']}</b>\n\n📝 <b>বিস্তারিত বিবরণ:</b>\n<i>" . htmlspecialchars($p['description']) . "</i>\n\n💰 <b>মূল্য:</b> ৳{$p['price']}\n🪙 <b>কয়েন মূল্য:</b> {$p['coin_price']} Coins";
-        $kb = ['inline_keyboard' => [
-            [['text' => '💳 বিকাশ/নগদ দিয়ে ক্রয় করুন', 'callback_data' => 'buyn_'.$p['id']]],
-            [['text' => '🪙 কয়েন দিয়ে ক্রয় করুন', 'callback_data' => 'buyc_'.$p['id']]],
-            [['text' => '🔙 ক্যাটাগরিতে ফিরে যান', 'callback_data' => 'cat_'.$p['category_id']]]
-        ]];
-        
-        tg('deleteMessage', ['chat_id' => $chat_id, 'message_id' => $message_id]);
-        if ($p['image_path']) {
-            tg('sendPhoto', ['chat_id' => $chat_id, 'photo' => asset_url($p['image_path']), 'caption' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
-        } else {
-            tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
-        }
-    }
-    
-    // =======================================
-    // 💳 NAGORIKPAY API CALL
-    // =======================================
-    elseif (strpos($callback, 'buyn_') === 0) {
-        $pid = explode('_', $callback)[1];
-        $p = db_find('products', 'id', $pid);
-        if (!$p) exit;
+                // Place order to SMMGen API
+                $ch = curl_init();
+                curl_setopt($ch, CURLOPT_URL, $settings['smm_api_url']);
+                curl_setopt($ch, CURLOPT_POST, 1);
+                curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query([
+                    'key' => $settings['smm_api_key'],
+                    'action' => 'add',
+                    'service' => $service['api_service_id'],
+                    'link' => $link,
+                    'quantity' => $quantity
+                ]));
+                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 8);
+                curl_setopt($ch, CURLOPT_TIMEOUT, 25);
+                $response = curl_exec($ch);
+                curl_close($ch);
 
-        // ---- Emonpay: দামের সাথে মিলে যাওয়া লিংক (Settings → Emonpay Links) ----
-        $emon_url = emon_link_for($p['price']);
-        if ($emon_url) {
-            $trx_id = uniqid('EMN_');
-            db_insert('orders', ['trx_id' => $trx_id, 'user_id' => (string)$chat_id, 'product_id' => (int)$pid, 'amount' => $p['price'], 'method' => 'emonpay', 'status' => 'pending', 'created_at' => date('Y-m-d H:i:s')]);
-            $msg = "🧾 <b>পেমেন্ট ইনভয়েস তৈরি হয়েছে</b>\n\n<b>প্রোডাক্ট:</b> " . htmlspecialchars($p['name']) . "\n<b>অ্যামাউন্ট:</b> ৳{$p['price']}\n\n১) নিচের <b>Pay Now</b> বাটনে ক্লিক করে ঠিক <b>৳{$p['price']}</b> পেমেন্ট করুন।\n২) পেমেন্ট শেষে <b>“আমি পেমেন্ট করেছি”</b> বাটনে চাপ দিয়ে আপনার <b>TrxID</b> পাঠান।\n৩) অ্যাডমিন যাচাই করলেই ফাইল পেয়ে যাবেন।";
-            $kb = ['inline_keyboard' => [
-                [['text' => '🔗 পেমেন্ট করুন (Pay Now)', 'url' => $emon_url]],
-                [['text' => '✅ আমি পেমেন্ট করেছি', 'callback_data' => 'paid_' . $trx_id]]
-            ]];
-            tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
-            exit;
-        }
-        
-        $wait_msg = tg('sendMessage', ['chat_id' => $chat_id, 'text' => "⏳ <i>আপনার পেমেন্ট ইনভয়েস তৈরি করা হচ্ছে, অনুগ্রহ করে সাময়িক সময় অপেক্ষা করুন...</i>", 'parse_mode' => 'HTML']);
-        $wait_id = $wait_msg['result']['message_id'] ?? null;
-
-        $trx_id = uniqid('TRX_');
-        db_insert('orders', ['trx_id' => $trx_id, 'user_id' => (string)$chat_id, 'product_id' => (int)$pid, 'amount' => $p['price'], 'method' => 'nagorikpay', 'status' => 'pending', 'created_at' => date('Y-m-d H:i:s')]);
-        
-        $base_api = rtrim(get_setting('nagorik_url'), '/');
-        $base_api = str_replace(['/payment/create', '/payment/verify'], '', $base_api);
-        $create_url = $base_api . '/payment/create';
-        
-        $bot_url = rtrim(get_setting('bot_url'), '/');
-        $clean_name = preg_replace('/[^a-zA-Z0-9\s]/', '', $first_name);
-        if(empty(trim($clean_name))) $clean_name = 'Customer';
-
-        $req = [
-            'cus_name' => $clean_name,
-            'cus_email' => 'user@gmail.com',
-            'amount' => $p['price'],
-            'success_url' => $bot_url . '/index.php?success=1&trx_id=' . $trx_id,
-            'cancel_url' => $bot_url . '/index.php?cancel=1',
-            'webhook_url' => $bot_url . '/index.php?ng_webhook=1&trx_id=' . $trx_id,
-            'metadata' => ['trx_id' => $trx_id]
-        ];
-
-        $ch = curl_init($create_url);
-        curl_setopt($ch, CURLOPT_POST, 1);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($req)); 
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            'API-KEY: ' . trim(get_setting('nagorik_key')),
-            'Content-Type: application/json'
-        ]);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        $res_raw = curl_exec($ch);
-        curl_close($ch);
-        
-        $res = json_decode($res_raw, true);
-        if($wait_id) tg('deleteMessage', ['chat_id' => $chat_id, 'message_id' => $wait_id]);
-
-        if(isset($res['payment_url'])) {
-            $msg = "✅ <b>আপনার ইনভয়েস সফলভাবে তৈরি হয়েছে!</b>\n\n<b>প্রোডাক্ট:</b> {$p['name']}\n<b>অ্যামাউন্ট:</b> ৳{$p['price']}\n\n⚠️ <i>পেমেন্ট সম্পন্ন করে ব্রাউজারে সাকসেস পেজ দেখার পর নিচের '✅ পেমেন্ট ভেরিফাই করুন' বাটনে ক্লিক করলে প্রোডাক্ট ফাইলটি স্বয়ংক্রিয়ভাবে প্রদান করা হবে।</i>";
-            
-            $kb = ['inline_keyboard' => [
-                [['text' => '🔗 পেমেন্ট করুন (Pay Now)', 'url' => $res['payment_url']]],
-                [['text' => '✅ পেমেন্ট ভেরিফাই করুন', 'callback_data' => 'verify_' . $trx_id]]
-            ]];
-            tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
-        } 
-        else {
-            $api_error_message = $res['message'] ?? 'Unknown Error';
-            $err_msg = "❌ <b>দুঃখিত, পেমেন্ট গেটওয়েতে সাময়িক সমস্যা দেখা দিয়েছে।</b>\n\n<b>ত্রুটি:</b> <code>$api_error_message</code>";
-            tg('sendMessage', ['chat_id' => $chat_id, 'text' => $err_msg, 'parse_mode' => 'HTML']);
-        }
-    }
-
-    // =======================================
-    // 🔍 MANUAL VERIFY BUTTON SYSTEM
-    // =======================================
-    elseif (strpos($callback, 'verify_') === 0) {
-        $trx_id = str_replace('verify_', '', $callback);
-        
-        $order = db_find('orders', 'trx_id', $trx_id);
-
-        if ($order && $order['status'] == 'completed') {
-            $product = db_find('products', 'id', $order['product_id']);
-            $file_url = asset_url($product['file_path']);
-
-            $msg = "✅ <b>সম্মানিত গ্রাহক, আপনার পেমেন্টটি সফলভাবে রিসিভ হয়েছে!</b>\n\n🛍 <b>প্রোডাক্ট:</b> {$product['name']}";
-            
-            tg('deleteMessage', ['chat_id' => $chat_id, 'message_id' => $message_id]); 
-            tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML']);
-            tg('sendDocument', ['chat_id' => $chat_id, 'document' => $file_url]);
-        } else {
-            tg('answerCallbackQuery', [
-                'callback_query_id' => $update['callback_query']['id'], 
-                'text' => "❌ আপনার পেমেন্ট এখনো সম্পন্ন হয়নি। পেমেন্ট সম্পূর্ণ করার পর ব্রাউজারে 'Success' মেসেজ দেখে তারপর এই বাটনে ক্লিক করুন।", 
-                'show_alert' => true
-            ]);
-        }
-    }
-    
-    // ---- ইউজার "আমি পেমেন্ট করেছি" চাপল → TrxID চাইব ----
-    elseif (strpos($callback, 'paid_') === 0) {
-        $trx = substr($callback, 5);
-        $o = db_find('orders', 'trx_id', $trx);
-        if (!$o || (string)$o['user_id'] !== (string)$chat_id || $o['method'] !== 'emonpay') exit;
-        if (in_array($o['status'], ['review', 'completed', 'rejected'])) {
-            tg('answerCallbackQuery', ['callback_query_id' => $update['callback_query']['id'], 'text' => "এই অর্ডারের TrxID আগেই জমা দেওয়া হয়েছে।", 'show_alert' => true]);
-            exit;
-        }
-        // একসাথে একটাই অর্ডার TrxID এর অপেক্ষায় থাকবে
-        db_update('orders', function($r) use ($chat_id) { return (string)$r['user_id'] === (string)$chat_id && $r['status'] === 'awaiting_trx'; }, ['status' => 'pending']);
-        db_update('orders', function($r) use ($trx) { return $r['trx_id'] === $trx; }, ['status' => 'awaiting_trx', 'awaiting_at' => time()]);
-        tg('sendMessage', ['chat_id' => $chat_id, 'parse_mode' => 'HTML', 'text' => "✍️ পেমেন্টের পর bKash/Nagad থেকে পাওয়া <b>Transaction ID (TrxID)</b> এখন এই চ্যাটে লিখে পাঠান।\n\nউদাহরণ: <code>BK12AB34CD</code>"]);
-    }
-
-    // ---- অ্যাডমিন টেলিগ্রাম থেকেই Approve / Reject ----
-    elseif (strpos($callback, 'apv_') === 0 || strpos($callback, 'rej_') === 0) {
-        $admin_tg = trim((string)get_setting('admin_tg_id'));
-        if ($admin_tg === '' || (string)$from['id'] !== $admin_tg) {
-            tg('answerCallbackQuery', ['callback_query_id' => $update['callback_query']['id'], 'text' => "আপনি অ্যাডমিন নন।", 'show_alert' => true]);
-            exit;
-        }
-        $approve = strpos($callback, 'apv_') === 0;
-        list($ok, $state) = order_decide(substr($callback, 4), $approve);
-        $note = $ok ? ($approve ? "✅ অ্যাপ্রুভ করা হয়েছে — ফাইল পাঠানো হয়েছে।" : "❌ রিজেক্ট করা হয়েছে।") : "⚠️ এই অর্ডার আর review অবস্থায় নেই (বর্তমান: $state)।";
-        tg('editMessageReplyMarkup', ['chat_id' => $chat_id, 'message_id' => $message_id, 'reply_markup' => ['inline_keyboard' => []]]);
-        tg('sendMessage', ['chat_id' => $chat_id, 'text' => $note]);
-    }
-
-    elseif (strpos($callback, 'buyc_') === 0) {
-        $pid = explode('_', $callback)[1];
-        $p = db_find('products', 'id', $pid);
-        if (!$p) exit;
-        
-        // ব্যালেন্স চেক ও কয়েন কাটা একই লকে — দুইবার ট্যাপ করলেও ব্যালেন্স মাইনাসে যাবে না
-        $paid = false;
-        $cost = (int)$p['coin_price'];
-        db_mutate('users', function (&$d) use ($user, $cost, &$paid) {
-            foreach ($d['rows'] as &$r) {
-                if ($r['id'] == $user['id'] && (int)$r['coins'] >= $cost) { $r['coins'] = (int)$r['coins'] - $cost; $paid = true; break; }
-            }
-        });
-        if ($paid) {
-            db_insert('orders', ['trx_id' => uniqid('C_'), 'user_id' => (string)$chat_id, 'product_id' => (int)$pid, 'amount' => $p['coin_price'], 'method' => 'coins', 'status' => 'completed', 'created_at' => date('Y-m-d H:i:s')]);
+                $api_res = json_decode((string)$response, true);
                 
-            $msg = "✅ <b>কয়েন পেমেন্ট সফলভাবে সম্পন্ন হয়েছে!</b>\n\n🛍 <b>প্রোডাক্ট:</b> {$p['name']}";
-            tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML']);
-            tg('sendDocument', ['chat_id' => $chat_id, 'document' => asset_url($p['file_path'])]);
-        } else {
-            tg('answerCallbackQuery', ['callback_query_id' => $update['callback_query']['id'], 'text' => "❌ দুঃখিত, আপনার ওয়ালেটে পর্যাপ্ত কয়েন নেই।", 'show_alert' => true]);
-        }
-    }
-    exit;
-}
-
-// ==========================================
-// 4.5 USER TrxID SUBMIT (Emonpay)
-// ==========================================
-if ($text !== '' && preg_match('/^(?=.*\d)[A-Za-z0-9]{6,32}$/', trim($text))) {
-    $awaiting = db_where('orders', function($o) use ($chat_id) {
-        return (string)$o['user_id'] === (string)$chat_id && $o['status'] === 'awaiting_trx' && (time() - (int)($o['awaiting_at'] ?? 0)) < 10800;
-    });
-    if ($awaiting) {
-        $ord = end($awaiting);
-        $user_trx = strtoupper(trim($text));
-
-        $dup = db_where('orders', function($x) use ($user_trx) {
-            return isset($x['user_trx']) && strtoupper($x['user_trx']) === $user_trx && in_array($x['status'], ['review', 'completed']);
-        });
-        if ($dup) {
-            tg('sendMessage', ['chat_id' => $chat_id, 'text' => "❌ এই TrxID আগেই ব্যবহার/জমা করা হয়েছে। সঠিক TrxID পাঠান।"]);
-            exit;
-        }
-
-        $moved = false;
-        db_mutate('orders', function (&$d) use ($ord, $user_trx, &$moved) {
-            foreach ($d['rows'] as &$r) {
-                if ($r['trx_id'] === $ord['trx_id'] && $r['status'] === 'awaiting_trx') {
-                    $r['status'] = 'review'; $r['user_trx'] = $user_trx; $r['submitted_at'] = date('Y-m-d H:i:s');
-                    $moved = true; break;
+                if (isset($api_res['order'])) {
+                    $api_order_id = preg_replace('/[^A-Za-z0-9_\-]/', '', (string)$api_res['order']);
+                    $pdo->prepare("INSERT INTO orders (user_id, api_order_id, service_id, link, quantity, charge, status) VALUES (?, ?, ?, ?, ?, ?, 'Pending')")
+                        ->execute([$user['id'], $api_order_id, $service['id'], $link, $quantity, $charge]);
+                    
+                    $message = "<div class='alert alert-success custom-alert'><i class='bi bi-check-circle-fill me-2'></i> Order Placed! ID: <b>#$api_order_id</b></div>";
+                    $user['balance'] = $new_balance; 
+                } else {
+                    $pdo->prepare("UPDATE users SET balance = balance + ?, total_spent = total_spent - ? WHERE id = ?")->execute([$charge, $charge, $user['id']]);
+                    $error_msg = htmlspecialchars(is_string($api_res['error'] ?? null) ? $api_res['error'] : "Unknown API Error");
+                    $message = "<div class='alert alert-danger custom-alert'><i class='bi bi-exclamation-triangle-fill me-2'></i> API Error: $error_msg. Refunded.</div>";
                 }
-            }
-        });
-        if ($moved) {
-            tg('sendMessage', ['chat_id' => $chat_id, 'parse_mode' => 'HTML', 'text' => "✅ আপনার TrxID <code>$user_trx</code> জমা নেওয়া হয়েছে।\nঅ্যাডমিন যাচাই করলেই ফাইল পেয়ে যাবেন।"]);
-
-            $admin_tg = trim((string)get_setting('admin_tg_id'));
-            if ($admin_tg !== '') {
-                $prod = db_find('products', 'id', $ord['product_id']);
-                $uname = $from['username'] ?? '';
-                $amsg = "🔔 <b>নতুন পেমেন্ট যাচাইয়ের অনুরোধ</b>\n\n👤 <b>ইউজার:</b> " . htmlspecialchars($from['first_name'] ?? 'User') . ($uname ? " (@$uname)" : '') . "\n🆔 <code>$chat_id</code>\n🛍 <b>প্রোডাক্ট:</b> " . htmlspecialchars($prod['name'] ?? '-') . "\n💰 <b>অ্যামাউন্ট:</b> ৳{$ord['amount']}\n🔖 <b>TrxID:</b> <code>$user_trx</code>\n\n<i>Emonpay/bKash/Nagad এ অ্যামাউন্ট ও TrxID মিলিয়ে নিন।</i>";
-                tg('sendMessage', ['chat_id' => $admin_tg, 'text' => $amsg, 'parse_mode' => 'HTML', 'reply_markup' => ['inline_keyboard' => [[
-                    ['text' => '✅ Approve', 'callback_data' => 'apv_' . $ord['trx_id']],
-                    ['text' => '❌ Reject', 'callback_data' => 'rej_' . $ord['trx_id']]
-                ]]]]);
-            }
-        }
-        exit;
-    }
-}
-
-// ==========================================
-// 5. AI CHAT INTEGRATION (OpenRouter)
-// ==========================================
-$menu_commands = ['🛍 প্রোডাক্ট ব্রাউজ করুন', '💰 আমার ওয়ালেট', '📦 আমার অর্ডারসমূহ', '🎁 রেফারেল ও বোনাস', '🎧 সাপোর্ট চ্যাট'];
-
-if ($text && strpos($text, '/') !== 0 && !in_array($text, $menu_commands) && get_setting('ai_enabled') == '1') {
-    // Typing Action for Wobble effect
-    tg('sendChatAction', ['chat_id' => $chat_id, 'action' => 'typing']);
-    
-    $db_products = "";
-    foreach(array_slice(db_where('products', function($p) { return $p['status'] == 1; }), 0, 30) as $p) {
-        $db_products .= "ID: {$p['id']} | Product: {$p['name']} | Price: ৳{$p['price']}\n";
-    }
-    
-    $api_key = env('GEMINI_API_KEY') ?: get_setting('gemini_key');
-    $model = trim((string)get_setting('ai_model'));
-    if ($model === '' || strpos($model, '/') !== false) $model = 'gemini-flash-latest'; // পুরনো OpenRouter নাম থাকলে ডিফল্ট
-    
-    $enhanced_prompt = "You are Yesmin (ইয়াসমিন), a real human girl working as a professional customer support representative for @$bot_username. 
-STRICT RULES:
-1. YOU ARE NOT AN AI. You are a real human girl. Never mention AI, virtual assistant, bot, or language model.
-2. Chat exactly like a polite Bengali customer support girl typing on Telegram. Use natural Bengali or Banglish. Be professional, helpful, and sweet, but NOT flirty. Address the user respectfully using 'bhaiya' or 'apni'.
-3. DO NOT use ANY markdown formatting (*, **, #). Do NOT use bullet points or numbered lists.
-4. Keep messages short, helpful, and natural. Occasional natural typos or lack of punctuation are encouraged to look 100% human.
-5. If someone asks how to host, buy hosting, or setup hosting, reply EXACTLY with this sentence and nothing else: 'bhaiya hosting nite chaile chaihost.com theke nite paren, eta best. kivabe niben ei video ta dekhte paren: https://youtu.be/ZYL-3smG4_Q?t=69&si=3HOYpYc1GRutmvJc'
-6. Sell our products to the user. Our products list:
-$db_products
-
-7. CRITICAL ACTION: If the user agrees to buy a specific product, or explicitly asks to buy a product from the list, you MUST include this exact tag anywhere in your reply: [BUY_ID_X] (replace X with the exact ID number from the product list). Example: 'ji bhaiya, ami link dicchi, ekhnei order korte parben [BUY_ID_5]'";
-    
-    $req = [
-        'systemInstruction' => ['parts' => [['text' => $enhanced_prompt]]],
-        'contents' => [['role' => 'user', 'parts' => [['text' => $text]]]],
-        'generationConfig' => ['temperature' => 0.9, 'maxOutputTokens' => 1024]
-    ];
-
-    $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/" . rawurlencode($model) . ":generateContent");
-    curl_setopt($ch, CURLOPT_POST, 1);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($req));
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-goog-api-key: $api_key", "Content-Type: application/json"]);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 8);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 9);
-    $res = json_decode((string)curl_exec($ch), true);
-    curl_close($ch);
-
-    $reply = '';
-    foreach (($res['candidates'][0]['content']['parts'] ?? []) as $part) {
-        if (empty($part['thought'])) $reply .= $part['text'] ?? '';
-    }
-    $reply = trim($reply) !== '' ? $reply : "bhaiya ektu pore sms den, net ektu prb korche amr ekhne";
-    $reply = str_replace(['**', '*'], '', $reply);
-    
-    // Command parser for auto product buy option
-    if (preg_match('/\[BUY_ID_(\d+)\]/', $reply, $matches)) {
-        $pid = $matches[1];
-        $reply = trim(str_replace($matches[0], '', $reply));
-        
-        if (!empty($reply)) {
-            tg('sendMessage', ['chat_id' => $chat_id, 'text' => $reply]);
-        }
-        
-        $p = db_find('products', 'id', $pid);
-        
-        if ($p) {
-            $msg = "🌟 <b>{$p['name']}</b>\n\n📝 <b>বিস্তারিত বিবরণ:</b>\n<i>" . htmlspecialchars($p['description']) . "</i>\n\n💰 <b>মূল্য:</b> ৳{$p['price']}\n🪙 <b>কয়েন মূল্য:</b> {$p['coin_price']} Coins";
-            $kb = ['inline_keyboard' => [
-                [['text' => '💳 বিকাশ/নগদ দিয়ে ক্রয় করুন', 'callback_data' => 'buyn_'.$p['id']]],
-                [['text' => '🪙 কয়েন দিয়ে ক্রয় করুন', 'callback_data' => 'buyc_'.$p['id']]]
-            ]];
-            if ($p['image_path']) {
-                tg('sendPhoto', ['chat_id' => $chat_id, 'photo' => asset_url($p['image_path']), 'caption' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
             } else {
-                tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $kb]);
+                $message = "<div class='alert alert-danger custom-alert'><i class='bi bi-wallet2 me-2'></i> Insufficient balance!</div>";
             }
+        } else {
+            $message = "<div class='alert alert-warning custom-alert'><i class='bi bi-info-circle-fill me-2'></i> Qty: Min {$service['min_qty']} - Max {$service['max_qty']}.</div>";
         }
     } else {
-        tg('sendMessage', ['chat_id' => $chat_id, 'text' => $reply]);
+        $message = "<div class='alert alert-danger custom-alert'><i class='bi bi-x-circle-fill me-2'></i> Invalid Service!</div>";
     }
 }
+
+// Fetch Categories & Services
+$categories = $pdo->query("SELECT * FROM categories WHERE status = 1")->fetchAll(PDO::FETCH_ASSOC);
+$services = $pdo->query("SELECT * FROM services WHERE status = 1")->fetchAll(PDO::FETCH_ASSOC);
+// প্রোভাইডারের কস্ট প্রাইস ও API সার্ভিস আইডি ব্রাউজারে পাঠানো হয় না
+foreach ($services as $__i => $__s) { unset($services[$__i]['api_price'], $services[$__i]['api_service_id']); }
+$services_json = json_encode(array_values($services), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 ?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Home - Premium Panel</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+    
+    <style>
+        body { 
+            background-color: #f4f7fe; 
+            font-family: 'Poppins', sans-serif; 
+            color: #2b3674; 
+            padding-bottom: 90px;
+        }
+        
+        /* Premium Wallet & Profile Header */
+        .wallet-card {
+            background: linear-gradient(135deg, #111c44 0%, #2b3674 100%);
+            color: #ffffff;
+            border-radius: 0 0 30px 30px;
+            padding: 30px 20px 25px 20px;
+            box-shadow: 0 10px 30px rgba(17, 28, 68, 0.15);
+            position: relative;
+            overflow: hidden;
+            margin-bottom: 20px;
+        }
+        .wallet-card::after {
+            content: ""; 
+            position: absolute; 
+            top: -50%; 
+            right: -20%; 
+            width: 200px; 
+            height: 200px;
+            background: radial-gradient(circle, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0) 70%); 
+            border-radius: 50%;
+        }
+        
+        .profile-row { 
+            display: flex; 
+            justify-content: space-between; 
+            align-items: center; 
+            position: relative; 
+            z-index: 2; 
+            margin-bottom: 25px; 
+        }
+        .profile-info { 
+            display: flex; 
+            align-items: center; 
+            gap: 12px; 
+        }
+        
+        /* Avatar & Online Dot */
+        .avatar-wrapper { 
+            position: relative; 
+            width: 55px; 
+            height: 55px; 
+        }
+        .avatar-box {
+            width: 100%; 
+            height: 100%; 
+            border-radius: 50%;
+            background: linear-gradient(135deg, #00f2fe 0%, #4facfe 100%);
+            display: flex; 
+            align-items: center; 
+            justify-content: center;
+            font-size: 24px; 
+            font-weight: 600; 
+            color: white;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            background-size: cover; 
+            background-position: center;
+        }
+        .online-dot {
+            position: absolute; 
+            bottom: 2px; 
+            right: 2px; 
+            width: 14px; 
+            height: 14px;
+            background-color: #00d231; 
+            border: 2.5px solid #111c44; 
+            border-radius: 50%;
+        }
+        
+        /* Badges & Name */
+        .user-name { 
+            font-size: 17px; 
+            font-weight: 600; 
+            margin: 0; 
+            display: flex; 
+            align-items: center; 
+            gap: 5px; 
+        }
+        .verified-badge { 
+            color: #00f2fe; 
+            font-size: 16px; 
+        }
+        .premium-tag {
+            background: rgba(255, 193, 7, 0.2); 
+            color: #ffc107; 
+            font-size: 11px;
+            padding: 3px 8px; 
+            border-radius: 20px; 
+            font-weight: 500; 
+            display: inline-flex; 
+            align-items: center; 
+            gap: 4px;
+            border: 1px solid rgba(255, 193, 7, 0.4); 
+            margin-top: 3px;
+        }
+
+        .balance-title { 
+            font-size: 13px; 
+            font-weight: 400; 
+            opacity: 0.8; 
+            margin: 0; 
+        }
+        .balance-amount { 
+            font-size: 34px; 
+            font-weight: 700; 
+            margin: 0; 
+            line-height: 1.2; 
+        }
+
+        /* Notice Bar */
+        .notice-bar {
+            background: #fff; 
+            padding: 12px 15px; 
+            border-radius: 16px; 
+            margin: 0 15px 20px 15px;
+            display: flex; 
+            align-items: center; 
+            box-shadow: 0 4px 15px rgba(0,0,0,0.03); 
+            border-left: 4px solid #ffc107;
+        }
+        .notice-bar i { 
+            color: #ffc107; 
+            font-size: 18px; 
+        }
+
+        /* =============================================
+           NEW: Category Grid (3 per row) - Fixed
+           ============================================= */
+        .section-title { 
+            font-size: 16px; 
+            font-weight: 600; 
+            margin: 0 15px 12px 15px; 
+            color: #111c44;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .section-title i { 
+            color: #4facfe; 
+        }
+
+        .category-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            padding: 0 15px 20px 15px;
+        }
+
+        .cat-card {
+            background: #ffffff;
+            border-radius: 16px;
+            padding: 16px 10px;
+            text-align: center;
+            border: 2px solid transparent;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.04);
+            transition: all 0.3s ease;
+            cursor: pointer;
+            min-height: 85px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .cat-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 25px rgba(0,0,0,0.08);
+        }
+        .cat-card:active {
+            transform: scale(0.95);
+        }
+        
+        .cat-card img { 
+            width: 36px; 
+            height: 36px; 
+            object-fit: contain; 
+            margin-bottom: 6px;
+        }
+        .cat-card span { 
+            display: block; 
+            font-size: 12px; 
+            font-weight: 500; 
+            color: #64748b; 
+            line-height: 1.3;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+        }
+        
+        .cat-card.active {
+            border-color: #4facfe;
+            background: rgba(79, 172, 254, 0.06);
+            transform: translateY(-3px);
+            box-shadow: 0 8px 25px rgba(79, 172, 254, 0.15);
+        }
+        .cat-card.active span { 
+            color: #4facfe; 
+            font-weight: 600; 
+        }
+
+        /* Responsive: 2 per row on smaller screens */
+        @media (max-width: 420px) {
+            .category-grid {
+                grid-template-columns: repeat(2, 1fr);
+                gap: 10px;
+            }
+            .cat-card {
+                padding: 14px 8px;
+                min-height: 75px;
+            }
+            .cat-card img {
+                width: 30px;
+                height: 30px;
+            }
+            .cat-card span {
+                font-size: 11px;
+            }
+        }
+
+        /* Main Form */
+        .form-card { 
+            background: #ffffff; 
+            border-radius: 24px; 
+            padding: 25px 20px; 
+            margin: 0 15px; 
+            box-shadow: 0 5px 20px rgba(0,0,0,0.03); 
+        }
+        .form-label { 
+            font-size: 13px; 
+            font-weight: 500; 
+            color: #a3aed1; 
+            margin-bottom: 6px; 
+        }
+        .form-control, .form-select {
+            border-radius: 14px; 
+            padding: 14px 16px; 
+            border: 1.5px solid #e2e8f0;
+            background: #f8fafc; 
+            font-size: 14px; 
+            color: #2b3674; 
+            font-weight: 500; 
+            box-shadow: none !important;
+        }
+        .form-control:focus, .form-select:focus { 
+            border-color: #4facfe; 
+            background: #ffffff; 
+        }
+        
+        /* Service Info Box */
+        .service-details-box {
+            background: #f8fafc; 
+            border-radius: 12px; 
+            padding: 12px 15px; 
+            margin-bottom: 15px;
+            border: 1px dashed #cbd5e1; 
+            font-size: 13px; 
+            color: #64748b;
+        }
+        .service-details-box b { 
+            color: #2b3674; 
+        }
+
+        .price-display {
+            background: rgba(79, 172, 254, 0.08); 
+            border-radius: 16px; 
+            padding: 15px;
+            text-align: center; 
+            border: 1px solid rgba(79, 172, 254, 0.15); 
+            margin-bottom: 20px;
+        }
+        .price-display h3 { 
+            font-size: 28px; 
+            font-weight: 700; 
+            color: #111c44; 
+            margin: 5px 0 0 0; 
+        }
+        .price-display small {
+            font-size: 12px;
+            color: #94a3b8;
+        }
+
+        /* Submit Button */
+        .btn-premium {
+            background: linear-gradient(135deg, #00c6ff 0%, #0072ff 100%); 
+            border: none; 
+            color: white;
+            padding: 16px; 
+            border-radius: 14px; 
+            font-weight: 600; 
+            font-size: 15px; 
+            width: 100%;
+            transition: all 0.3s ease; 
+            box-shadow: 0 8px 20px rgba(0, 114, 255, 0.25);
+        }
+        .btn-premium:active { 
+            transform: translateY(2px); 
+        }
+        .custom-alert { 
+            border-radius: 14px; 
+            font-size: 14px; 
+            margin: 0 15px 20px 15px; 
+            font-weight: 500; 
+            border: none; 
+        }
+
+        /* Input Group Fix */
+        .input-group-text {
+            background-color: #f8fafc;
+            border-color: #e2e8f0;
+            border-radius: 14px 0 0 14px !important;
+        }
+        .input-group .form-control {
+            border-radius: 0 14px 14px 0 !important;
+        }
+    </style>
+</head>
+<body>
+
+<!-- Premium Wallet Header -->
+<div class="wallet-card">
+    <div class="profile-row">
+        <div class="profile-info">
+            <div class="avatar-wrapper">
+                <div class="avatar-box" id="user-avatar">
+                    <span id="avatar-initial"><?= strtoupper(substr(htmlspecialchars($user['first_name']), 0, 1)) ?></span>
+                </div>
+                <div class="online-dot"></div>
+            </div>
+            <div>
+                <p class="user-name">
+                    <?= htmlspecialchars($user['first_name']) ?>
+                    <i class="bi bi-patch-check-fill verified-badge" title="Verified User"></i>
+                </p>
+                <div class="premium-tag">
+                    <i class="bi bi-star-fill"></i> Premium Member
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div style="position: relative; z-index: 2;">
+        <p class="balance-title">Available Balance</p>
+        <p class="balance-amount">৳ <?= number_format($user['balance'], 4) ?></p>
+    </div>
+</div>
+
+<!-- Notice Section -->
+<?php if(!empty($settings['notice'])): ?>
+<div class="notice-bar">
+    <i class="bi bi-bell-fill me-3"></i>
+    <marquee behavior="scroll" direction="left" style="flex: 1; font-size: 13px; font-weight: 500; color: #475569;">
+        <?= htmlspecialchars($settings['notice']) ?>
+    </marquee>
+</div>
+<?php endif; ?>
+
+<!-- Notifications -->
+<?= $message ?>
+
+<!-- Category Grid Section - 3 Per Row -->
+<h5 class="section-title">
+    <i class="bi bi-grid-3x3-gap-fill"></i> Select Category
+</h5>
+<div class="category-grid" id="categoryGrid">
+    <?php foreach($categories as $cat): ?>
+    <div class="cat-card" onclick="selectCategory(<?= $cat['id'] ?>, this)" data-cat-id="<?= $cat['id'] ?>">
+        <img src="<?= htmlspecialchars($cat['icon']) ?>" onerror="this.src='https://cdn-icons-png.flaticon.com/512/8214/8214155.png';">
+        <span><?= htmlspecialchars($cat['name']) ?></span>
+    </div>
+    <?php endforeach; ?>
+    <?php if(empty($categories)): ?>
+        <div class="text-muted small" style="grid-column: 1 / -1; text-align: center; padding: 20px;">
+            <i class="bi bi-folder-x" style="font-size: 30px; display: block; color: #cbd5e1;"></i>
+            No categories available.
+        </div>
+    <?php endif; ?>
+</div>
+
+<!-- Order Form -->
+<div class="form-card mt-2">
+    <form method="POST">
+        <!-- Hidden input to store selected category -->
+        <input type="hidden" name="category_id" id="category_id" required>
+
+        <div class="mb-3">
+            <label class="form-label">Select Service</label>
+            <select name="service_id" id="service" class="form-select" required onchange="updateDetails()">
+                <option value="" selected disabled>Tap a category above first...</option>
+            </select>
+        </div>
+
+        <div id="service_desc" class="service-details-box d-none">
+            <div class="row text-center">
+                <div class="col-6 border-end">
+                    Rate per 1000<br><b style="color:#0072ff;">৳ <span id="s_price">0</span></b>
+                </div>
+                <div class="col-6">
+                    Min - Max<br><b><span id="s_min">0</span> - <span id="s_max">0</span></b>
+                </div>
+            </div>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Target Link</label>
+            <div class="input-group">
+                <span class="input-group-text bg-light border-end-0">
+                    <i class="bi bi-link-45deg text-muted"></i>
+                </span>
+                <input type="url" name="link" class="form-control border-start-0" placeholder="https://..." required>
+            </div>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Quantity</label>
+            <div class="input-group">
+                <span class="input-group-text bg-light border-end-0">
+                    <i class="bi bi-bar-chart-fill text-muted"></i>
+                </span>
+                <input type="number" name="quantity" id="quantity" class="form-control border-start-0" placeholder="Enter amount" required onkeyup="calculatePrice()" onchange="calculatePrice()">
+            </div>
+        </div>
+
+        <div class="price-display">
+            <small>Total Charge</small>
+            <h3>৳ <span id="total_price">0.0000</span></h3>
+        </div>
+
+        <button type="submit" name="place_order" class="btn-premium">
+            <i class="bi bi-cart-check-fill me-2"></i> Confirm Order
+        </button>
+    </form>
+</div>
+
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+    // Load Telegram Avatar dynamically
+    let tg = window.Telegram.WebApp;
+    if(tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.photo_url) {
+        const avatarBox = document.getElementById('user-avatar');
+        const initialText = document.getElementById('avatar-initial');
+        avatarBox.style.backgroundImage = `url('${tg.initDataUnsafe.user.photo_url}')`;
+        initialText.style.display = 'none';
+    }
+
+    const allServices = <?= $services_json ?>;
+
+    // Handle Category Selection visually and functionally
+    function selectCategory(catId, element) {
+        // Update hidden input
+        document.getElementById("category_id").value = catId;
+        
+        // Remove active class from all cards
+        let cards = document.querySelectorAll('.cat-card');
+        cards.forEach(card => card.classList.remove('active'));
+        
+        // Add active class to clicked card
+        element.classList.add('active');
+        
+        // Load services
+        loadServices(catId);
+    }
+
+    function loadServices(catId) {
+        const serviceSelect = document.getElementById("service");
+        serviceSelect.innerHTML = '<option value="" selected disabled>Choose a service...</option>';
+        document.getElementById("service_desc").classList.add("d-none");
+        
+        let hasServices = false;
+        allServices.forEach(s => {
+            if (s.category_id == catId) {
+                hasServices = true;
+                serviceSelect.innerHTML += `<option value="${s.id}" data-price="${s.sell_price}" data-min="${s.min_qty}" data-max="${s.max_qty}">${s.name}</option>`;
+            }
+        });
+        
+        if (!hasServices) {
+            serviceSelect.innerHTML = '<option value="" selected disabled>No services in this category</option>';
+        }
+        calculatePrice();
+    }
+
+    function updateDetails() {
+        const select = document.getElementById("service");
+        const option = select.options[select.selectedIndex];
+        
+        if(option.value) {
+            document.getElementById("s_price").innerText = parseFloat(option.getAttribute("data-price")).toFixed(4);
+            document.getElementById("s_min").innerText = option.getAttribute("data-min");
+            document.getElementById("s_max").innerText = option.getAttribute("data-max");
+            document.getElementById("service_desc").classList.remove("d-none");
+        } else {
+            document.getElementById("service_desc").classList.add("d-none");
+        }
+        calculatePrice();
+    }
+
+    function calculatePrice() {
+        const select = document.getElementById("service");
+        const qty = document.getElementById("quantity").value;
+        
+        if (select.selectedIndex > 0 && qty > 0) {
+            const price = parseFloat(select.options[select.selectedIndex].getAttribute("data-price"));
+            const total = (price / 1000) * qty;
+            document.getElementById("total_price").innerText = total.toFixed(4);
+        } else {
+            document.getElementById("total_price").innerText = "0.0000";
+        }
+    }
+
+    // Auto-select first category if available
+    document.addEventListener('DOMContentLoaded', function() {
+        const firstCat = document.querySelector('.cat-card');
+        if (firstCat) {
+            firstCat.click();
+        }
+    });
+</script>
+
+<?php include 'ref_modal.php'; ?>
+<?php include 'bottom.php'; ?>
+</body>
+</html>
