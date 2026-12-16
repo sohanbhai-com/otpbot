@@ -41,7 +41,7 @@ if (isset($_POST['install']) && $all_requirements_met && !$is_already_installed)
 
     $bot_token = trim($_POST['bot_token'] ?? '');
     $bot_username = '';   // টোকেন থেকে getMe দিয়ে নেওয়া হবে
-    $force_channel = trim($_POST['force_channel'] ?? '');
+    $force_channel = '';   // Force Join ইনস্টলারে নেই; পরে Settings থেকে চ্যানেল যোগ করা যাবে
     $smm_api_url = trim($_POST['smm_api_url'] ?? 'https://smm-provider.com/api/v2');
     $smm_api_key = trim($_POST['smm_api_key'] ?? '');
 
@@ -330,10 +330,6 @@ if (isset($_POST['install']) && $all_requirements_met && !$is_already_installed)
                     <div class="col-md-6">
                         <label class="form-label small fw-bold">Telegram Bot Token</label>
                         <input type="text" name="bot_token" class="form-control" placeholder="123456789:AAExample...">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small fw-bold">Force Join Channel</label>
-                        <input type="text" name="force_channel" class="form-control" value="" placeholder="@mychannel">
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small fw-bold">SMM Provider API URL</label>

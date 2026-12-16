@@ -16,27 +16,7 @@ if (!isset($_SESSION['admin_logged_in'])) {
 $message = "";
 $usd_rate = 130; // 1 USD = 130 BDT
 
-// ============================================
-// 🔥 PROFIT PERCENTAGE - SESSION
-// ============================================
-if (!isset($_SESSION['profit_percent'])) {
-    $_SESSION['profit_percent'] = 100;
-}
-$profit_percent = $_SESSION['profit_percent'];
-
-// ============================================
-// 🔥 UPDATE PROFIT
-// ============================================
-if (isset($_POST['update_profit'])) {
-    $new_profit = (float)$_POST['profit_percent'];
-    if ($new_profit > 0) {
-        $_SESSION['profit_percent'] = $new_profit;
-        $profit_percent = $new_profit;
-        $message = "<div class='alert alert-success custom-alert'><i class='bi bi-check-circle-fill me-2'></i> ✅ Profit updated to <b>{$profit_percent}%</b>!</div>";
-    } else {
-        $message = "<div class='alert alert-danger custom-alert'><i class='bi bi-exclamation-triangle-fill me-2'></i> ⚠️ Profit must be greater than 0!</div>";
-    }
-}
+$preview = null;   // Auto Fetch-এর পর প্রভাইডারের তথ্য দেখানোর জন্য
 
 // Average Time (অ্যাডমিন সার্ভিস অ্যাড/এডিটে)
 function avg_time_input() {
@@ -129,14 +109,12 @@ if (isset($_POST['auto_fetch'])) {
                             $max = $srv['max'] ?? 10000;
                             $api_price_usd = (float)($srv['rate'] ?? 0);
                             
-                            $cost_bdt = $api_price_usd * $usd_rate;
-                            $sell_price_bdt = $cost_bdt * (1 + ($profit_percent / 100));
-                            
                             [$at_v, $at_u] = avg_time_input();
-                            $insert = $pdo->prepare("INSERT INTO services (category_id, api_service_id, name, min_qty, max_qty, api_price, sell_price, avg_time_value, avg_time_unit, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)");
-                            if ($insert->execute([$category_id, $service_id, $name, $min, $max, $api_price_usd, $sell_price_bdt, $at_v, $at_u])) {
-                                $message = "<div class='alert alert-success custom-alert'><i class='bi bi-check-circle-fill me-2'></i> ✅ Service Added!<br>💲 Cost: <b>$$api_price_usd</b> | 🏷️ Sell: <b>৳" . number_format($sell_price_bdt, 2) . "</b> | 📈 Profit: <b>{$profit_percent}%</b></div>";
-                            }
+                            $preview = [
+                                'category_id' => $category_id, 'service_id' => $service_id, 'name' => $name,
+                                'min' => (int)$min, 'max' => (int)$max, 'api_price' => $api_price_usd,
+                                'cost_bdt' => $api_price_usd * $usd_rate, 'at_v' => $at_v, 'at_u' => $at_u,
+                            ];
                             break;
                         }
                     }
@@ -145,6 +123,36 @@ if (isset($_POST['auto_fetch'])) {
                     }
                 }
             }
+        }
+    }
+}
+
+// ============================================
+// 🔥 AUTO ADD (প্রভাইডারের দাম দেখে অ্যাডমিনের নিজের বিক্রির দাম দিয়ে সেভ)
+// ============================================
+if (isset($_POST['auto_add'])) {
+    $category_id = (int)($_POST['category_id'] ?? 0);
+    $service_id = trim((string)($_POST['service_id'] ?? ''));
+    $name = trim((string)($_POST['name'] ?? ''));
+    $min = max(1, (int)($_POST['min'] ?? 1));
+    $max = max($min, (int)($_POST['max'] ?? $min));
+    $api_price_usd = (float)($_POST['api_price'] ?? 0);
+    $sell_price_bdt = (float)str_replace(',', '', (string)($_POST['sell_price'] ?? '0'));
+    [$at_v, $at_u] = avg_time_input();
+    $cost_bdt = $api_price_usd * $usd_rate;
+
+    if ($category_id <= 0 || $service_id === '' || $name === '') {
+        $message = "<div class='alert alert-danger custom-alert'><i class='bi bi-exclamation-triangle-fill me-2'></i> ⚠️ তথ্য অসম্পূর্ণ, আবার Fetch করুন।</div>";
+    } elseif ($sell_price_bdt <= 0) {
+        $message = "<div class='alert alert-danger custom-alert'><i class='bi bi-exclamation-triangle-fill me-2'></i> ⚠️ আপনার বিক্রির টাকা দিন (০-র বেশি)।</div>";
+        $preview = ['category_id' => $category_id, 'service_id' => $service_id, 'name' => $name, 'min' => $min, 'max' => $max,
+                    'api_price' => $api_price_usd, 'cost_bdt' => $cost_bdt, 'at_v' => $at_v, 'at_u' => $at_u];
+    } else {
+        $insert = $pdo->prepare("INSERT INTO services (category_id, api_service_id, name, min_qty, max_qty, api_price, sell_price, avg_time_value, avg_time_unit, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)");
+        if ($insert->execute([$category_id, $service_id, $name, $min, $max, $api_price_usd, $sell_price_bdt, $at_v, $at_u])) {
+            $diff = $sell_price_bdt - $cost_bdt;
+            $message = "<div class='alert alert-success custom-alert'><i class='bi bi-check-circle-fill me-2'></i> ✅ Service Added!<br>💲 প্রভাইডার: <b>\$" . number_format($api_price_usd, 4) . "</b> (≈ ৳" . number_format($cost_bdt, 2) . ") | 🏷️ বিক্রি: <b>৳" . number_format($sell_price_bdt, 2) . "</b> | "
+                . ($diff >= 0 ? "📈 লাভ: <b>৳" . number_format($diff, 2) . "</b>" : "⚠️ লস: <b>৳" . number_format(abs($diff), 2) . "</b>") . " (প্রতি ১০০০)</div>";
         }
     }
 }
@@ -402,18 +410,6 @@ foreach ($services as $srv) {
 <div class="main-content">
     <h3 class="fw-bold mb-4 text-dark"><i class="bi bi-box-seam-fill text-primary me-2"></i> 📦 Manage Services</h3>
     
-    <!-- 🔥 Profit Control -->
-    <div class="profit-box mb-4">
-        <div>
-            <span class="label"><i class="bi bi-percent me-2"></i> Profit Percentage</span>
-            <span class="value ms-2"><?= $profit_percent ?>%</span>
-        </div>
-        <form method="POST" class="input-group-custom">
-            <input type="number" name="profit_percent" value="<?= $profit_percent ?>" min="1" max="1000" required>
-            <button type="submit" name="update_profit" class="btn-success-custom"><i class="bi bi-arrow-repeat me-1"></i> Update</button>
-        </form>
-    </div>
-    
     <?= $message ?>
 
     <div class="row">
@@ -421,7 +417,39 @@ foreach ($services as $srv) {
         <div class="col-xl-5 mb-4">
             <div class="custom-card border-top border-4 border-primary">
                 <h5 class="fw-bold mb-3"><i class="bi bi-cloud-download-fill text-primary me-2"></i> Auto Fetch</h5>
+<?php if ($preview): ?>
                 <form method="POST">
+                    <input type="hidden" name="category_id" value="<?= (int)$preview['category_id'] ?>">
+                    <input type="hidden" name="service_id" value="<?= htmlspecialchars($preview['service_id']) ?>">
+                    <input type="hidden" name="name" value="<?= htmlspecialchars($preview['name']) ?>">
+                    <input type="hidden" name="min" value="<?= (int)$preview['min'] ?>">
+                    <input type="hidden" name="max" value="<?= (int)$preview['max'] ?>">
+                    <input type="hidden" name="api_price" value="<?= htmlspecialchars((string)$preview['api_price']) ?>">
+                    <input type="hidden" name="avg_time_value" value="<?= (int)$preview['at_v'] ?>">
+                    <input type="hidden" name="avg_time_unit" value="<?= htmlspecialchars($preview['at_u']) ?>">
+
+                    <div class="p-3 mb-3 rounded-4" style="background:#f8fafc; border:1.5px solid #e2e8f0;">
+                        <div class="small text-muted fw-bold mb-1">#<?= htmlspecialchars($preview['service_id']) ?> · প্রভাইডারের সার্ভিস</div>
+                        <div class="fw-bold mb-2"><?= htmlspecialchars($preview['name']) ?></div>
+                        <div class="d-flex justify-content-between small"><span class="text-muted">Min – Max</span><b><?= (int)$preview['min'] ?> – <?= (int)$preview['max'] ?></b></div>
+                        <div class="d-flex justify-content-between mt-2">
+                            <span class="text-danger fw-bold">💲 প্রভাইডারের দাম (প্রতি ১০০০)</span>
+                            <span class="text-end"><b class="text-danger">$<?= number_format($preview['api_price'], 4) ?></b><br><small class="text-muted">≈ ৳<?= number_format($preview['cost_bdt'], 2) ?></small></span>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-success">🏷️ আপনার বিক্রির টাকা দিন (৳ প্রতি ১০০০)</label>
+                        <input type="number" step="0.01" min="0.01" name="sell_price" id="auto_sell" class="form-control border-success" placeholder="প্রভাইডারের দাম ৳<?= number_format($preview['cost_bdt'], 2) ?>, এর বেশি দিন" required autofocus oninput="profitHint('auto_sell','auto_hint',<?= (float)$preview['cost_bdt'] ?>)">
+                        <small id="auto_hint" class="d-block mt-1" style="font-size:12px;"></small>
+                    </div>
+                    <div class="d-flex gap-2">
+                        <a href="admin_products.php" class="btn btn-light border fw-bold">Cancel</a>
+                        <button type="submit" name="auto_add" class="btn btn-success flex-grow-1 fw-bold"><i class="bi bi-plus-circle-fill me-1"></i> Add Service</button>
+                    </div>
+                </form>
+                <?php else: ?>
+                                <form method="POST">
                     <div class="mb-3">
                         <label class="form-label text-muted small fw-bold">📂 Select Category</label>
                         <select name="category_id" class="form-select" required>
@@ -435,7 +463,7 @@ foreach ($services as $srv) {
                         <label class="form-label text-muted small fw-bold">🔢 SMMGen Service ID</label>
                         <input type="number" name="service_id" class="form-control" placeholder="e.g. 1" required>
                         <small class="text-muted d-block mt-1" style="font-size:12px;">
-                            💰 Auto convert USD → BDT with <b class="text-success"><?= $profit_percent ?>% profit</b>
+                            💰 প্রভাইডারের দাম দেখার পর আপনি নিজে বিক্রির টাকা দেবেন
                         </small>
                     </div>
                     <div class="mb-3">
@@ -448,8 +476,9 @@ foreach ($services as $srv) {
                                     <option value="days">Days</option>
                                 </select>
                             </div>
-                    </div>                    <button type="submit" name="auto_fetch" class="btn btn-primary w-100 fw-bold"><i class="bi bi-cloud-download-fill me-1"></i> Fetch & Add</button>
+                    </div>                    <button type="submit" name="auto_fetch" class="btn btn-primary w-100 fw-bold"><i class="bi bi-cloud-download-fill me-1"></i> Fetch</button>
                 </form>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -484,13 +513,14 @@ foreach ($services as $srv) {
                             <input type="number" name="max_qty" class="form-control" required>
                         </div>
                         <div class="col-md-6 mb-3">
-                            <label class="form-label text-muted small fw-bold text-danger">💲 Provider Cost (USD)</label>
-                            <input type="text" name="api_price" id="api_price_input" class="form-control border-danger" required onkeyup="calculateBDT(<?= $profit_percent ?>)">
+                            <label class="form-label text-muted small fw-bold text-danger">💲 প্রভাইডারের দাম (USD প্রতি ১০০০)</label>
+                            <input type="text" name="api_price" id="api_price_input" class="form-control border-danger" required oninput="manualHint()">
+                            <small id="api_bdt_hint" class="text-muted d-block mt-1" style="font-size:11px;"></small>
                         </div>
                         <div class="col-md-6 mb-3">
-                            <label class="form-label text-muted small fw-bold text-success">🏷️ Sell Price (BDT)</label>
-                            <input type="text" name="sell_price" id="sell_price_input" class="form-control border-success" required>
-                            <small class="text-muted" style="font-size:11px;">💡 <?= $profit_percent ?>% profit auto-calculated</small>
+                            <label class="form-label text-muted small fw-bold text-success">🏷️ আপনার বিক্রির টাকা (৳ প্রতি ১০০০)</label>
+                            <input type="text" name="sell_price" id="sell_price_input" class="form-control border-success" placeholder="নিজে লিখুন" required oninput="manualHint()">
+                            <small id="sell_hint" class="d-block mt-1" style="font-size:11px;"></small>
                         </div>
                         <div class="col-12 mb-3">
                             <label class="form-label text-muted small fw-bold">⏱️ Average Time</label>
@@ -538,8 +568,8 @@ foreach ($services as $srv) {
                                 <th class="rounded-start">ID</th>
                                 <th class="text-start">Service Name</th>
                                 <th>Min-Max</th>
-                                <th>API Cost</th>
-                                <th>Sell Price</th>
+                                <th>Provider Price</th>
+                                <th>Your Sell Price</th>
                                 <th>Profit</th>
                                 <th class="rounded-end text-center">Action</th>
                             </tr>
@@ -548,7 +578,6 @@ foreach ($services as $srv) {
                             <?php foreach($cat_services as $srv): 
                                 $cost_bdt = $srv['api_price'] * $usd_rate;
                                 $profit = $srv['sell_price'] - $cost_bdt;
-                                $profit_percent_real = ($cost_bdt > 0) ? ($profit / $cost_bdt) * 100 : 0;
                             ?>
                             <tr>
                                 <td class="fw-bold text-muted">#<?= $srv['api_service_id'] ?></td>
@@ -566,8 +595,7 @@ foreach ($services as $srv) {
                                     <span class="badge-bdt fs-6">৳ <?= number_format($srv['sell_price'], 2) ?></span>
                                 </td>
                                 <td>
-                                    <span class="fw-bold text-success">+৳<?= number_format($profit, 2) ?></span>
-                                    <div class="small text-muted">(<?= number_format($profit_percent_real, 0) ?>%)</div>
+                                    <span class="fw-bold <?= $profit >= 0 ? 'text-success' : 'text-danger' ?>"><?= $profit >= 0 ? '+' : '-' ?>৳<?= number_format(abs($profit), 2) ?></span>
                                 </td>
                                 <td class="text-center">
                                     <div class="d-flex gap-1 justify-content-center">
@@ -596,7 +624,6 @@ foreach ($services as $srv) {
 <?php foreach($services as $srv): 
     $cost_bdt = $srv['api_price'] * $usd_rate;
     $profit = $srv['sell_price'] - $cost_bdt;
-    $profit_percent_real = ($cost_bdt > 0) ? ($profit / $cost_bdt) * 100 : 0;
 ?>
 <div class="modal fade" id="editModal<?= $srv['id'] ?>" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
@@ -650,13 +677,13 @@ foreach ($services as $srv) {
                     </div>
                     <div class="col-md-6">
                         <div class="floating-group">
-                            <label class="form-label text-danger">💲 Provider Cost (USD)</label>
+                            <label class="form-label text-danger">💲 প্রভাইডারের দাম (USD প্রতি ১০০০)</label>
                             <input type="text" name="api_price" class="form-control border-danger" value="<?= $srv['api_price'] ?>" required>
                         </div>
                     </div>
                     <div class="col-md-6">
                         <div class="floating-group">
-                            <label class="form-label text-success">🏷️ Sell Price (BDT)</label>
+                            <label class="form-label text-success">🏷️ আপনার বিক্রির টাকা (৳ প্রতি ১০০০)</label>
                             <input type="text" name="sell_price" class="form-control border-success" value="<?= $srv['sell_price'] ?>" required>
                         </div>
                     </div>
@@ -679,7 +706,7 @@ foreach ($services as $srv) {
                 <div class="profit-info-card">
                     <span class="label"><i class="bi bi-graph-up-arrow me-2"></i> Current Profit</span>
                     <span class="value">
-                        +৳<?= number_format($profit, 2) ?> (<?= number_format($profit_percent_real, 0) ?>%)
+                        <?= $profit >= 0 ? '+' : '-' ?>৳<?= number_format(abs($profit), 2) ?>
                         <small style="font-size:12px; font-weight:400; color:#92400e;">
                             Cost: ৳<?= number_format($cost_bdt, 2) ?> → Sell: ৳<?= number_format($srv['sell_price'], 2) ?>
                         </small>
@@ -702,13 +729,23 @@ foreach ($services as $srv) {
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 <script>
-    // Auto Calculate BDT Sell Price
-    function calculateBDT(profit) {
-        const usdRate = <?= $usd_rate ?>;
-        const apiPriceUSD = parseFloat(document.getElementById('api_price_input').value) || 0;
-        const costBDT = apiPriceUSD * usdRate;
-        const sellPriceBDT = costBDT * (1 + (profit / 100));
-        document.getElementById('sell_price_input').value = sellPriceBDT.toFixed(2);
+    const USD_RATE = <?= (float)$usd_rate ?>;
+    // বিক্রির টাকা দিলে লাভ/লস দেখানো (প্রতি ১০০০)
+    function profitHint(inputId, hintId, cost) {
+        const v = parseFloat(document.getElementById(inputId).value) || 0;
+        const h = document.getElementById(hintId);
+        if (!v) { h.textContent = ''; return; }
+        const p = v - cost;
+        h.className = 'd-block mt-1 ' + (p >= 0 ? 'text-success' : 'text-danger');
+        h.textContent = p >= 0
+            ? '📈 লাভ হবে ৳' + p.toFixed(2) + ' (প্রতি ১০০০)'
+            : '⚠️ প্রভাইডারের দামের চেয়ে কম! প্রতি ১০০০-এ ৳' + Math.abs(p).toFixed(2) + ' লস';
+    }
+    function manualHint() {
+        const usd = parseFloat(document.getElementById('api_price_input').value) || 0;
+        const cost = usd * USD_RATE;
+        document.getElementById('api_bdt_hint').textContent = usd ? '≈ ৳' + cost.toFixed(2) + ' (টাকায় প্রভাইডারের দাম)' : '';
+        profitHint('sell_price_input', 'sell_hint', cost);
     }
 </script>
 <script src="admin_panel.js"></script>

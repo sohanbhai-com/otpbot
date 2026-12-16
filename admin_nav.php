@@ -11,6 +11,8 @@ $items = [
     ['admin_bonus.php',      'bi-gift-fill',       'Bonuses'],
     ['admin_refer.php',      'bi-diagram-3-fill',  'Refer System'],
     ['admin_contact.php',    'bi-headset',         'Contact & AI Chat'],
+    ['admin_message.php',    'bi-megaphone-fill',  'Broadcast & Message'],
+    ['admin_backup.php',     'bi-cloud-arrow-down-fill', 'Backup & Restore'],
     ['admin_settings.php',   'bi-sliders',         'Settings'],
 ];
 ?>

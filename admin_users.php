@@ -239,6 +239,7 @@ if ($q !== '') {
                                     <?php else: ?>
                                         <li><a class="dropdown-item text-danger fw-medium" href="?action=ban&id=<?= $user['id'] ?>"><i class="bi bi-ban me-2"></i> Ban</a></li>
                                     <?php endif; ?>
+                                    <li><a class="dropdown-item fw-medium" href="admin_message.php?to=<?= urlencode($user['chat_id']) ?>"><i class="bi bi-chat-dots-fill me-2 text-primary"></i> Send Message</a></li>
                                     <li><hr class="dropdown-divider"></li>
                                     <li>
                                         <form method="POST" onsubmit="return confirm('এই ইউজার ও তার সব অর্ডার, ডিপোজিট, ব্যালেন্স মুছে যাবে। ফেরত আনা যাবে না। ডিলিট করবেন?')">
